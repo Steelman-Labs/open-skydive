@@ -39,6 +39,7 @@ def test_the_mac_adapter_and_client_entry_points_import():
         "mlx.core",
         "webrtcvad",
         "numpy",
+        "PIL",
         "httpx",
     ],
 )

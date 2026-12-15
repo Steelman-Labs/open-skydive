@@ -24,7 +24,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import open_skydive.app as app_module
 from open_skydive.adapters.mac import InputMonitoringMissing
 from open_skydive.agent.conversation import Conversation
-from open_skydive.agent.model import Model, Verdict
+from open_skydive.agent.model import VISION_PROMPT, Model, Verdict
 from open_skydive.agent.reply import load_prompt, reply_schema
 from open_skydive.agent.task import CONFIRM_CHOICES, Task
 from open_skydive.app import App
@@ -49,6 +49,7 @@ SESSION_IDLE_S = 300
 TASK_ENDS_WITHIN_S = 5.0
 HANG_WAIT_S = 5.0
 REPLY_WAIT_S = 30.0
+VISION_CODE = "0482"
 WORD_S = 0.3
 TIMINGS = Timings(
     snapshot_interval_ms=300,
@@ -277,7 +278,6 @@ class FakeMac:
 class FakeMicrophone(QObject):
     speech_started = Signal(int)
     snapshot = Signal(int, bytes)
-    silence = Signal(int, int, int)
     finished = Signal(int, bytes)
     error = Signal(str)
 
@@ -720,7 +720,7 @@ def test_stop_shows_stopping_until_the_task_ends_and_clears_the_task(rig, qtbot)
     qtbot.waitUntil(lambda: rig.panel.works[-1] == WorkState.NONE, timeout=5000)
 
 
-def test_a_new_task_during_stopping_shows_its_own_work_then_stopping_again(rig, qtbot):
+def test_a_new_task_during_stopping_shows_thinking_and_runs_after_the_stop(rig, qtbot):
     rig.app.submit("open notes")
     release = threading.Event()
     rig.tasks[0].hang = release
@@ -728,13 +728,16 @@ def test_a_new_task_during_stopping_shows_its_own_work_then_stopping_again(rig, 
 
     rig.app.submit("open mail")
     assert rig.panel.works[-1] == WorkState.THINKING
-    rig.tasks[1].emit(FakeEvent("finish", "Done"))
-    rig.tasks[1].inbox.put(None)
-    qtbot.waitUntil(lambda: rig.tasks[1].finished.is_set(), timeout=5000)
-    qtbot.waitUntil(lambda: rig.panel.works[-1] == WorkState.STOPPING, timeout=5000)
+    assert not rig.tasks[1].started.wait(0.3)
 
     release.set()
-    qtbot.waitUntil(lambda: rig.panel.works[-1] == WorkState.NONE, timeout=5000)
+    qtbot.waitUntil(rig.tasks[1].started.is_set, timeout=5000)
+    rig.tasks[1].emit(FakeEvent("finish", "Done"))
+    rig.tasks[1].inbox.put(None)
+    qtbot.waitUntil(lambda: not rig.panel.running, timeout=5000)
+
+    assert rig.panel.works[-1] == WorkState.DONE
+    assert rig.tasks[0].finished.is_set()
 
 
 def test_a_waiting_event_shows_no_work_and_keeps_the_task_open(rig, qtbot):
@@ -930,17 +933,6 @@ def test_a_stable_complete_sentence_reaches_the_task_while_speech_goes_on(rig):
     assert rig.panel.running
 
 
-def test_a_pause_submits_a_likely_complete_instruction_before_the_end_pause(rig):
-    rig.microphone.speech_started.emit(1)
-    rig.transcriber.updated.emit(heard("open the notes app"))
-    rig.microphone.silence.emit(1, 180, 1200)
-    assert [task.sent for task in rig.tasks] == [[]]
-
-    rig.microphone.silence.emit(1, 210, 1200)
-
-    assert rig.tasks[0].sent == [("open the notes app", None)]
-
-
 def test_speech_opens_a_task_without_sending_partial_words(rig):
     rig.microphone.speech_started.emit(1)
     rig.transcriber.updated.emit(heard("open the"))
@@ -979,17 +971,6 @@ def test_an_early_task_is_released_quietly_when_speech_gives_no_instruction(rig,
     assert rig.panel.notices == []
     assert rig.app.idle()
     assert app_module.STOP_NOTE not in conversation_text(rig)
-
-
-def test_a_one_word_correction_goes_to_the_running_task(rig):
-    rig.app.submit("draw three rectangles")
-    rig.microphone.speech_started.emit(1)
-
-    rig.transcriber.updated.emit(heard("green"))
-
-    assert len(rig.tasks) == 1
-    rig.microphone.silence.emit(1, 150, 100)
-    assert rig.tasks[0].sent[-1] == ("green", None)
 
 
 def test_a_permission_answer_waits_for_final(rig, qtbot):
@@ -1636,9 +1617,13 @@ class ScriptedEndpoint:
         self.requests = []
         self.gates = {}
         self.cancelled = 0
+        self.vision_checks = 0
 
     async def handle(self, request):
         body = json.loads(request.content)
+        if body["input"][0]["content"] == VISION_PROMPT:
+            self.vision_checks += 1
+            return httpx.Response(200, text=event_stream(json.dumps({"number": VISION_CODE})))
         index = len(self.requests)
         self.requests.append(body)
         try:
@@ -1732,7 +1717,12 @@ def build_stack(qtbot, monkeypatch, tmp_path):
         def make_task(record):
             desktop = make_desktop()
             desktops.append(desktop)
-            model = Model(settings, record, transport=httpx.MockTransport(endpoint.handle))
+            model = Model(
+                settings,
+                record,
+                transport=httpx.MockTransport(endpoint.handle),
+                code=lambda: VISION_CODE,
+            )
             return Task(
                 desktop,
                 model,

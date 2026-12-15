@@ -69,7 +69,7 @@ The default `DEXTER_SERVER_URL` in `.env.example` points to this server. The MLX
 
 - `OPENAI_BASE_URL` is the base address of an OpenAI-compatible Responses API endpoint, with any path prefix such as `/v1`.
 - `OPENAI_API_KEY` is the key for that endpoint.
-- `OPENAI_MODEL` is the model name or gateway alias. The model must accept screenshots.
+- `OPENAI_MODEL` is the model name or gateway alias. The model must accept screenshots. Each task first sends it a small image with a random number. The task stops with an error if the model cannot read that number.
 - `OPENAI_MODEL_PARAMS` is a JSON object of extra request fields. It cannot hold `model`, `input`, `store`, `include` or `text`.
 - `DEXTER_SERVER_URL` is the Dexter-1 server. `DEXTER_API_KEY` is its key. An `https://` address needs a key.
 - `DEXTER_POINTER_TIMEOUT_S` limits each pointer attempt to two seconds by default. `DEXTER_IDLE_TIMEOUT_S` stops it after half a second without a first press or scroll.

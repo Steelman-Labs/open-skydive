@@ -1,11 +1,10 @@
-import base64
 import json
 import threading
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from open_skydive.agent.model import ModelReply
+from open_skydive.agent.model import ModelReply, jpeg_data_url
 
 Role = Literal["user", "assistant"]
 
@@ -158,7 +157,3 @@ class Conversation:
 def require_text(value: str, name: str) -> None:
     if not value.strip():
         raise ValueError(f"{name} must not be blank")
-
-
-def jpeg_data_url(jpeg: bytes) -> str:
-    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")

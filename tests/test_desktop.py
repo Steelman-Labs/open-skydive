@@ -789,6 +789,9 @@ class PlannedModel:
         self.plan = {instruction: list(replies) for instruction, replies in plan.items()}
         self.states = []
 
+    async def require_vision(self):
+        pass
+
     async def complete(self, messages, purpose, on_text=None):
         self.states.append(messages[-1]["content"][0]["text"])
         replies = self.plan.get(latest_instruction(messages, self.plan), [])

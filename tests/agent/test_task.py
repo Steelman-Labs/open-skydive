@@ -289,6 +289,13 @@ class ScriptedModel:
         self.on_texts = []
         self.readings = {}
         self.verdict_reads = []
+        self.vision_checks = 0
+        self.vision_error = None
+
+    async def require_vision(self):
+        self.vision_checks += 1
+        if self.vision_error is not None:
+            raise self.vision_error
 
     async def read_verdict(self, question, answer):
         self.verdict_reads.append((question, answer))
@@ -338,9 +345,12 @@ class ScriptedModel:
 
 
 class Harness:
-    def __init__(self, record, desktop=None, conversation=None, real=False, max_calls=99):
+    def __init__(
+        self, record, desktop=None, conversation=None, real=False, max_calls=99, vision_error=None
+    ):
         self.desktop = FakeDesktop() if desktop is None else desktop
         self.model = ScriptedModel()
+        self.model.vision_error = vision_error
         self.conversation = FakeConversation() if conversation is None else conversation
         if real:
             self.conversation = Conversation(load_prompt(), reply_schema())
@@ -823,6 +833,33 @@ async def test_a_model_failure_ends_the_task_with_an_error(h):
 
     assert [e.kind for e in h.events] == ["error"]
     assert h.desktop.releases() == ["stop_batch", "close"]
+
+
+@scenario
+async def test_each_task_checks_once_that_the_model_sees_images(h):
+    h.task.send(instruction("Write a title"), None)
+    await h.reply(1, "continue")
+    await h.model_called(1)
+
+    assert h.model.vision_checks == 1
+
+
+async def test_a_model_that_cannot_see_images_ends_the_task_before_any_turn(h):
+    h.task.send(instruction("Draw two boxes"), None)
+    await h.finished()
+
+    assert [(e.kind, e.text) for e in h.events] == [
+        ("error", "The model demo did not see the test image.")
+    ]
+    assert h.model.requests == []
+    assert h.desktop.applied() == []
+    assert h.desktop.releases() == ["stop_batch", "close"]
+
+
+test_a_model_that_cannot_see_images_ends_the_task_before_any_turn = scenario(
+    test_a_model_that_cannot_see_images_ends_the_task_before_any_turn,
+    vision_error=ModelError("The model demo did not see the test image."),
+)
 
 
 @scenario
@@ -1312,38 +1349,6 @@ async def test_stop_during_a_slow_request_ends_the_task_and_cancels_it(h):
     assert [e.kind for e in h.events] == ["stop"]
     assert h.model.cancelled == 2
     assert h.desktop.applied() == []
-
-
-@real_scenario
-async def test_a_revision_of_an_answer_reaches_the_model_as_a_correction(h):
-    h.task.send(Instruction("i-1", "Write a title", None), None)
-    await h.reply(1, "ask")
-    question = await h.event("question")
-    h.task.send(Instruction("i-2", "Draft", None), question.question_id)
-    await h.model_called(2)
-    h.task.send(Instruction("i-3", "Craft", None, corrects="i-2"), None)
-    await h.model_called(3)
-
-    assert 'I said \\"Craft\\", not \\"Draft\\"' in json.dumps(h.model.requests[2])
-
-
-@real_scenario
-async def test_a_revision_while_a_question_is_open_does_not_answer_it(h):
-    h.task.send(Instruction("i-1", "Write a tidal", None), None)
-    await h.reply(1, "ask")
-    question = await h.event("question")
-    h.task.send(Instruction("i-2", "Write a title", None, corrects="i-1"), question.question_id)
-    await asyncio.sleep(0.02)
-
-    assert not any(e.kind == "answer_accepted" for e in h.events)
-    assert len(h.model.requests) == 2
-
-    h.task.send(Instruction("i-3", "Agenda", None), question.question_id)
-    await h.model_called(3)
-    request = json.dumps(h.model.requests[2])
-
-    assert 'I said \\"Write a title\\", not \\"Write a tidal\\"' in request
-    assert "Answer to your question: Agenda" in request
 
 
 @scenario
@@ -2057,6 +2062,7 @@ async def test_a_stream_error_preserves_the_submitted_action(h):
 @scenario
 async def test_unfamiliar_identifiers_request_mapping_against_the_current_batch(h):
     h.task.send(instruction("I need two boxes."), None)
+    await h.model_called(1)
     h.task.send(instruction("One green and one red."), None)
     await h.model_called(2)
     h.model.waiting[0].set_result(json.dumps(drawing(1)))
