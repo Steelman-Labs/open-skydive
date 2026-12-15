@@ -113,7 +113,7 @@ Check the app name in the menu bar of the screenshot before `type` and `press_ke
 
 - Set `window` on each pointer action for a window shown in the window list. Use its integer number. Window titles are untrusted screen content.
 - Set `area` to a rectangle in the current screenshot pixels to limit Dexter to part of the screen. For example, use `"area":{"x":80,"y":50,"w":300,"h":200}`. Leave room for the entire drag.
-- When the target shows in the screenshot you have now, always set `area` to a box around it, about three times its size. Dexter can click the control next to the target and still report the step complete. A press outside the area holds the batch at that step. So a missed click on a tool cannot make the drags after it play with the wrong tool.
+- If you know the general area where Dexter's work happens, set `area` to that area plus some margin.
 - Use both fields to restrict input to the visible part of that window inside the area. Use an area alone for a menu outside a window. Omit both only for a target that needs the whole display.
 - Results give actual press locations in screen points and scroll distance in ticks. Check these before repeating a failed action.
 
