@@ -7,6 +7,7 @@ from vla_client.screen import Desktop, MouseCommand, ScreenPoint, WindowInfo
 from vla_client.session import PointerEnd
 from vla_protocol import Rect
 
+
 def contains(rect: Rect, point: ScreenPoint) -> bool:
     return rect.x <= point.x < rect.x + rect.w and rect.y <= point.y < rect.y + rect.h
 
@@ -59,8 +60,12 @@ class Attempt:
 
     def check(self, command: MouseCommand) -> None:
         pressing = command.left_down or command.right_down or command.scroll_ticks
-        if pressing and not contains(self.area, command.position):
-            raise ValueError("Dexter pressed outside the selected area")
+        point, area = command.position, self.area
+        if pressing and not contains(area, point):
+            raise ValueError(
+                f"Dexter pressed at ({point.x}, {point.y}), outside the selected area "
+                f"x={area.x}, y={area.y}, w={area.w}, h={area.h}"
+            )
 
     def record(self, command: MouseCommand) -> None:
         point = command.position
