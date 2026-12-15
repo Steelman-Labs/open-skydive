@@ -289,13 +289,6 @@ class ScriptedModel:
         self.on_texts = []
         self.readings = {}
         self.verdict_reads = []
-        self.vision_checks = 0
-        self.vision_error = None
-
-    async def require_vision(self):
-        self.vision_checks += 1
-        if self.vision_error is not None:
-            raise self.vision_error
 
     async def read_verdict(self, question, answer):
         self.verdict_reads.append((question, answer))
@@ -345,12 +338,9 @@ class ScriptedModel:
 
 
 class Harness:
-    def __init__(
-        self, record, desktop=None, conversation=None, real=False, max_calls=99, vision_error=None
-    ):
+    def __init__(self, record, desktop=None, conversation=None, real=False, max_calls=99):
         self.desktop = FakeDesktop() if desktop is None else desktop
         self.model = ScriptedModel()
-        self.model.vision_error = vision_error
         self.conversation = FakeConversation() if conversation is None else conversation
         if real:
             self.conversation = Conversation(load_prompt(), reply_schema())
@@ -833,33 +823,6 @@ async def test_a_model_failure_ends_the_task_with_an_error(h):
 
     assert [e.kind for e in h.events] == ["error"]
     assert h.desktop.releases() == ["stop_batch", "close"]
-
-
-@scenario
-async def test_each_task_checks_once_that_the_model_sees_images(h):
-    h.task.send(instruction("Write a title"), None)
-    await h.reply(1, "continue")
-    await h.model_called(1)
-
-    assert h.model.vision_checks == 1
-
-
-async def test_a_model_that_cannot_see_images_ends_the_task_before_any_turn(h):
-    h.task.send(instruction("Draw two boxes"), None)
-    await h.finished()
-
-    assert [(e.kind, e.text) for e in h.events] == [
-        ("error", "The model demo did not see the test image.")
-    ]
-    assert h.model.requests == []
-    assert h.desktop.applied() == []
-    assert h.desktop.releases() == ["stop_batch", "close"]
-
-
-test_a_model_that_cannot_see_images_ends_the_task_before_any_turn = scenario(
-    test_a_model_that_cannot_see_images_ends_the_task_before_any_turn,
-    vision_error=ModelError("The model demo did not see the test image."),
-)
 
 
 @scenario

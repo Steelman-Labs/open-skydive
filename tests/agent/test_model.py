@@ -1,4 +1,3 @@
-import base64
 import asyncio
 import json
 from email.utils import format_datetime
@@ -871,66 +870,3 @@ def test_usage_the_provider_does_not_report_stays_unknown(make_settings, run_com
     assert result.cached_tokens is None
     assert result.output_tokens is None
     assert result.reasoning_tokens is None
-
-
-def require_vision_once(make_settings, task_record, number: str) -> list[dict]:
-    sent = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        sent.append(json.loads(request.content))
-        return reply(json.dumps({"number": number}))
-
-    run_vision_check(make_settings, task_record, handler)
-    return sent
-
-
-def run_vision_check(make_settings, task_record, handler) -> None:
-    async def go() -> None:
-        model = Model(
-            make_settings(),
-            task_record,
-            transport=httpx.MockTransport(handler),
-            code=lambda: "0482",
-        )
-        try:
-            await model.require_vision()
-        finally:
-            await model.aclose()
-
-    asyncio.run(go())
-
-
-def test_the_vision_check_sends_one_jpeg_without_the_code_in_text(make_settings, task_record):
-    sent = require_vision_once(make_settings, task_record, "0482")
-
-    assert len(sent) == 1
-    parts = sent[0]["input"][1]["content"]
-    images = [part for part in parts if part["type"] == "input_image"]
-    assert len(images) == 1
-    jpeg = base64.b64decode(images[0]["image_url"].removeprefix("data:image/jpeg;base64,"))
-    assert jpeg.startswith(b"\xff\xd8")
-    assert "0482" not in json.dumps(sent[0])
-
-
-def test_the_vision_check_records_its_purpose_and_image(make_settings, task_record):
-    require_vision_once(make_settings, task_record, "0482")
-
-    lines = (task_record.session.folder / "events.jsonl").read_text()
-    requests = [e for e in map(json.loads, lines.splitlines()) if e["kind"] == "model_request"]
-    assert [e["purpose"] for e in requests] == [Purpose.VISION]
-    assert "image_file" in json.dumps(requests[0]["input"])
-
-
-@pytest.mark.parametrize("number", ["", "1234", "482"])
-def test_a_model_that_misreads_the_code_fails_loudly(make_settings, task_record, number):
-    with pytest.raises(ModelError, match="did not see the test image") as raised:
-        run_vision_check(
-            make_settings, task_record, lambda request: reply(json.dumps({"number": number}))
-        )
-    assert "0482" in str(raised.value)
-    assert "alias-a" in str(raised.value)
-
-
-def test_an_unreadable_vision_reply_fails_loudly(make_settings, task_record):
-    with pytest.raises(ModelError, match="Invalid reading of the test image"):
-        run_vision_check(make_settings, task_record, lambda request: reply("0482"))

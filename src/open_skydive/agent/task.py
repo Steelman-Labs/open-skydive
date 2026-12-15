@@ -31,12 +31,7 @@ from open_skydive.agent.reply import (
     proposed_actions,
     streamed_submit,
 )
-from open_skydive.desktop import (
-    ActionRefused,
-    ApprovalStale,
-    observation_fields,
-    report_lines,
-)
+from open_skydive.desktop import ActionRefused, ApprovalStale
 from open_skydive.session_record import EventKind, call_fields
 
 if TYPE_CHECKING:
@@ -78,6 +73,24 @@ class _Message:
 class _Screen:
     state: str
     jpeg: bytes
+
+
+def report_lines(observation: Observation) -> list[str]:
+    lines = [f"result: {line}" for line in observation.results]
+    return lines + [f"refused: {line}" for line in observation.refusals]
+
+
+def observation_fields(observation: Observation) -> dict:
+    confirming = observation.confirming
+    return {
+        "running": observation.running,
+        "pending": observation.pending,
+        "held": observation.held,
+        "results": observation.results,
+        "refusals": observation.refusals,
+        "steps": observation.steps,
+        "confirming": None if confirming is None else confirming.question,
+    }
 
 
 @dataclass
@@ -281,7 +294,7 @@ class Task:
             self._events.put_nowait(None)
 
     async def _converse(self) -> None:
-        await self._open_desktop_and_require_vision()
+        await self._call(self._open_desktop)
         watcher = asyncio.create_task(self._watch_steps())
         try:
             await self._play()
@@ -300,16 +313,6 @@ class Task:
             for future in futures:
                 future.cancel()
             await asyncio.gather(watcher, *futures, return_exceptions=True)
-
-    async def _open_desktop_and_require_vision(self) -> None:
-        results = await asyncio.gather(
-            self._call(self._open_desktop),
-            self._guard(self._model.require_vision()),
-            return_exceptions=True,
-        )
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
 
     async def _watch_steps(self) -> None:
         while True:

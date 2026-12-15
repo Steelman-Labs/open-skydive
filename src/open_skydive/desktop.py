@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_args
 
-from dexter_adapter_mac.desktop import resolve_key
 from dexter_client import (
     DEFAULT_READY_WITHIN_S as READY_WITHIN_S,
 )
@@ -50,6 +49,7 @@ from dexter_client import (
     Wait,
     open_session,
 )
+from dexter_adapter_mac.desktop import resolve_key
 from dexter_client.session import wait_ready
 from pydantic import BaseModel
 from vla_client.screen import WindowInfo
@@ -469,24 +469,6 @@ def describe_action(action: DesktopAction) -> str:
 def refusal_line(refusal: Refusal) -> str:
     line = f"{refusal.kind} {refusal.id}: {REFUSAL_REASONS[refusal.reason]}"
     return f"{line}. Give it a new id to play it again" if refusal.kind == "set" else line
-
-
-def report_lines(observation: Observation) -> list[str]:
-    lines = [f"result: {line}" for line in observation.results]
-    return lines + [f"refused: {line}" for line in observation.refusals]
-
-
-def observation_fields(observation: Observation) -> dict:
-    confirming = observation.confirming
-    return {
-        "running": observation.running,
-        "pending": observation.pending,
-        "held": observation.held,
-        "results": observation.results,
-        "refusals": observation.refusals,
-        "steps": observation.steps,
-        "confirming": None if confirming is None else confirming.question,
-    }
 
 
 def point_size_limits(display: Rect) -> ImageLimits:

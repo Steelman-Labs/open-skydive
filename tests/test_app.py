@@ -24,7 +24,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import open_skydive.app as app_module
 from open_skydive.adapters.mac import InputMonitoringMissing
 from open_skydive.agent.conversation import Conversation
-from open_skydive.agent.model import VISION_PROMPT, Model, Verdict
+from open_skydive.agent.model import Model, Verdict
 from open_skydive.agent.reply import load_prompt, reply_schema
 from open_skydive.agent.task import CONFIRM_CHOICES, Task
 from open_skydive.app import App
@@ -49,7 +49,6 @@ SESSION_IDLE_S = 300
 TASK_ENDS_WITHIN_S = 5.0
 HANG_WAIT_S = 5.0
 REPLY_WAIT_S = 30.0
-VISION_CODE = "0482"
 WORD_S = 0.3
 TIMINGS = Timings(
     snapshot_interval_ms=300,
@@ -1617,13 +1616,9 @@ class ScriptedEndpoint:
         self.requests = []
         self.gates = {}
         self.cancelled = 0
-        self.vision_checks = 0
 
     async def handle(self, request):
         body = json.loads(request.content)
-        if body["input"][0]["content"] == VISION_PROMPT:
-            self.vision_checks += 1
-            return httpx.Response(200, text=event_stream(json.dumps({"number": VISION_CODE})))
         index = len(self.requests)
         self.requests.append(body)
         try:
@@ -1717,12 +1712,7 @@ def build_stack(qtbot, monkeypatch, tmp_path):
         def make_task(record):
             desktop = make_desktop()
             desktops.append(desktop)
-            model = Model(
-                settings,
-                record,
-                transport=httpx.MockTransport(endpoint.handle),
-                code=lambda: VISION_CODE,
-            )
+            model = Model(settings, record, transport=httpx.MockTransport(endpoint.handle))
             return Task(
                 desktop,
                 model,

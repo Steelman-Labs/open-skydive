@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from open_skydive.agent.vision import draw_code, pick_code
 from open_skydive.session_record import EventKind, Usage
 
 if TYPE_CHECKING:
@@ -52,11 +51,6 @@ VERDICT_PROMPT = (
     '"rest" is any further instruction in the answer beyond agreeing or refusing, word for word, '
     "or an empty string."
 )
-VISION_PROMPT = (
-    'Return a JSON object with one string field "number". Write in it the digits that the image '
-    "shows, in order and with no other characters. If you see no image, write an empty string."
-)
-VISION_QUESTION = "Which digits does this image show?"
 
 
 class ModelError(Exception):
@@ -89,7 +83,6 @@ class Purpose(StrEnum):
     RECONCILE = "reconcile"
     SUMMARY = "summary"
     VERDICT = "verdict"
-    VISION = "vision"
 
 
 class Verdict(StrEnum):
@@ -144,7 +137,6 @@ class Model:
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random.random,
-        code: Callable[[], str] = pick_code,
     ) -> None:
         self._url = settings.openai_base_url.rstrip("/") + "/responses"
         self._key = settings.openai_api_key.get_secret_value()
@@ -154,7 +146,6 @@ class Model:
         self._retries = settings.model_retries
         self._sleep = sleep
         self._jitter = jitter
-        self._code = code
         timeout = httpx.Timeout(
             connect=CONNECT_TIMEOUT_S,
             read=READ_GAP_S,
@@ -247,31 +238,6 @@ class Model:
         if not isinstance(rest, str):
             raise ModelError(f"Invalid approval reading: {reply.text}")
         return VerdictReading(verdict, rest.strip())
-
-    async def require_vision(self) -> None:
-        code = self._code()
-        messages = [
-            {"role": "system", "content": VISION_PROMPT},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "input_text", "text": VISION_QUESTION},
-                    {"type": "input_image", "image_url": jpeg_data_url(draw_code(code))},
-                ],
-            },
-        ]
-        reply = await self.complete(messages, Purpose.VISION)
-        try:
-            number = json.loads(reply.text)["number"]
-        except (ValueError, KeyError, TypeError) as exc:
-            raise ModelError(f"Invalid reading of the test image: {reply.text}") from exc
-        if number != code:
-            raise ModelError(
-                f"The model {self._model} did not see the test image. It read {number!r}, "
-                f"and the image shows {code}. OpenSkydive needs a model that sees screenshots. "
-                "Without them it reports work that it never saw. "
-                "Set OPENAI_MODEL to a model with image input."
-            )
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -448,10 +414,6 @@ def grown_text(text: str, event: dict) -> str:
     if kind == TEXT_DELTA:
         return text + event["delta"]
     return text
-
-
-def jpeg_data_url(jpeg: bytes) -> str:
-    return JPEG_DATA_URL_PREFIX + base64.b64encode(jpeg).decode("ascii")
 
 
 def recorded_input(items: list[dict], record: "TaskRecord") -> list[dict]:
