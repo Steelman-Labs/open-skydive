@@ -1,6 +1,6 @@
 # OpenSkydive
 
-Voice control for your Mac, no $200 subscription required.
+Voice control for your Mac, no ChatGPT Pro subscription required.
 
 An open-source alternative to OpenAI Skydive. Bring your own model.
 
