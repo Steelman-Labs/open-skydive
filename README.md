@@ -79,13 +79,13 @@ Set `DEXTER_SERVER_URL` to `ws://127.0.0.1:8765/ws` to use this server. The MLX 
 - `WAIT_STILL_S` ends a planner's wait early once the screen has changed and then stayed still for one second by default. If the screen never changes, the wait runs its full time.
 - `MODEL_RETRIES` is how many times a failed model request is sent again.
 - `MAX_MODEL_CALLS` is how many model requests can run at once. The default is 2.
-- `SPEECH_BACKEND` picks the speech recognizer: `parakeet`, `gigaam` or `whisper`. The default is `parakeet`. See [Speech backends](#speech-backends).
+- `SPEECH_BACKEND` picks the speech recognizer: `parakeet`, `gigaam`, `gigaam-dev` or `whisper`. The default is `parakeet`. See [Speech backends](#speech-backends).
 - `SPEECH_MODEL` is the checkpoint for that backend. The default, `mlx-community/parakeet-tdt-0.6b-v2`, hears English.
 - `LISTEN_SHORTCUT` is the key that turns listening on and off. The default is `alt_r`, the right Option key.
 
 ### Speech backends
 
-`SPEECH_BACKEND` picks one of three presets, and `SPEECH_MODEL` picks any checkpoint that preset can load. Speech recognition runs on your Mac. The first launch downloads the checkpoint, so allow time for it before speaking.
+`SPEECH_BACKEND` picks one of four presets, and `SPEECH_MODEL` picks any checkpoint that preset can load. Speech recognition runs on your Mac. The first launch downloads the checkpoint, so allow time for it before speaking.
 
 | `SPEECH_BACKEND` | Install | Example `SPEECH_MODEL` | Hears |
 | --- | --- | --- | --- |
@@ -93,11 +93,14 @@ Set `DEXTER_SERVER_URL` to `ws://127.0.0.1:8765/ws` to use this server. The MLX 
 | `parakeet` | included | `mlx-community/parakeet-tdt-0.6b-v3` | 25 European languages, Russian included |
 | `gigaam` | `uv sync --extra gigaam` | `v4_rnnt` | Russian and English |
 | `gigaam` | `uv sync --extra gigaam` | `multilingual_v2_rnnt` | 21 languages, strongest on CIS languages |
+| `gigaam-dev` | `transcribe-cli` on `PATH` | `~/models/gigaam-dev.gguf` | Russian and English, strong on IT terms |
 | `whisper` | `uv sync --extra whisper` | `mlx-community/whisper-large-v3-turbo` | About 99 languages |
 
 Parakeet and Whisper run on the GPU with MLX. They decode the whole utterance again on each microphone snapshot and confirm the words that two decodes agree on. Parakeet takes any Parakeet MLX checkpoint from Hugging Face, and Whisper takes any Whisper MLX checkpoint.
 
 GigaAM uses the [official GigaAM SDK](https://github.com/salute-developers/GigaAM) and PyTorch on the CPU. It streams each utterance with 640 ms of future context. Shorter contexts dropped the app name in a Russian command with a pause before "GitHub Desktop". `SPEECH_MODEL` takes a GigaAM SDK model name. The model must support streaming and have the punctuated `e2e` head. The app checks both at startup. Checkpoints go to `~/.cache/gigaam`, and `v4_rnnt` is about 486 MB.
+
+GigaAM-Dev is a community fine-tune of GigaAM v4 for IT terminology, published as GGUF, and runs through the [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) command line. Put `transcribe-cli` from its releases or a local build on `PATH`, download a GGUF from [alesha-pro/GigaAM-Dev-GGUF](https://huggingface.co/alesha-pro/GigaAM-Dev-GGUF) and set `SPEECH_MODEL` to its path. It decodes the whole utterance again on each snapshot, like Parakeet and Whisper. The first run compiles Metal kernels and takes longer.
 
 The app sends a sentence to the agent early when it ends with punctuation and does not end on an unfinished phrase. That check knows only English and Russian words. In other languages, more sentences reach the agent when you pause.
 

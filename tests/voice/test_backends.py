@@ -53,5 +53,8 @@ def test_a_missing_library_of_the_base_backend_stays_a_plain_import_error(monkey
         load_backend("parakeet", "model")
 
 
-def test_only_the_base_backend_installs_without_an_extra():
-    assert {name for name, backend in BACKENDS.items() if backend.extra is None} == {"parakeet"}
+def test_these_backends_install_without_an_extra():
+    assert {name for name, backend in BACKENDS.items() if backend.extra is None} == {
+        "parakeet",
+        "gigaam-dev",
+    }
