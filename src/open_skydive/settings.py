@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     max_model_calls: PositiveInt = 2
     openai_model: str
     openai_model_params: dict[str, Any] = {}
+    openai_fallback_base_url: str | None = None
+    openai_fallback_api_key: SecretStr | None = None
+    openai_fallback_model: str | None = None
+    openai_fallback_model_params: dict[str, Any] = {}
     dexter_server_url: str | None = None
     dexter_pointer_retries: int = Field(4, ge=0)
     dexter_idle_replays: int = Field(3, ge=0)
@@ -80,7 +84,10 @@ class Settings(BaseSettings):
 
     @property
     def summary(self) -> dict[str, Any]:
-        return self.model_dump(mode="json", exclude={"openai_api_key", "dexter_api_key"})
+        return self.model_dump(
+            mode="json",
+            exclude={"openai_api_key", "openai_fallback_api_key", "dexter_api_key"},
+        )
 
     @classmethod
     def load(cls) -> "Settings":
@@ -91,9 +98,11 @@ class Settings(BaseSettings):
         except EnvironmentReadError as error:
             raise SettingsError(describe_environment_error(error)) from None
 
-    @field_validator("openai_base_url")
+    @field_validator("openai_base_url", "openai_fallback_base_url")
     @classmethod
-    def require_http_url(cls, value: str) -> str:
+    def require_http_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return require_url(value, OPENAI_SCHEMES)
 
     @field_validator("openai_model", "speech_model", "listen_shortcut")
@@ -103,13 +112,42 @@ class Settings(BaseSettings):
             raise ValueError("must not be blank")
         return value.strip()
 
-    @field_validator("openai_model_params")
+    @field_validator("openai_fallback_model")
+    @classmethod
+    def require_fallback_model_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value.strip()
+
+    @field_validator("openai_model_params", "openai_fallback_model_params")
     @classmethod
     def reject_reserved_params(cls, value: dict[str, Any]) -> dict[str, Any]:
         reserved = [name for name in RESERVED_MODEL_PARAMS if name in value]
         if reserved:
             raise ValueError(f"must not hold {', '.join(reserved)}")
         return value
+
+    @model_validator(mode="after")
+    def require_complete_fallback(self) -> "Settings":
+        if self.openai_fallback_model is None:
+            if self.openai_fallback_base_url is not None:
+                raise ValueError("openai_fallback_model is required with a fallback endpoint")
+            if self.openai_fallback_api_key is not None:
+                raise ValueError("openai_fallback_model is required with a fallback API key")
+            if self.openai_fallback_model_params:
+                raise ValueError("openai_fallback_model is required with fallback model params")
+            return self
+        if (
+            self.openai_fallback_base_url is not None
+            and self.openai_fallback_api_key is None
+            and self.openai_fallback_base_url.rstrip("/") != self.openai_base_url.rstrip("/")
+        ):
+            raise ValueError(
+                "openai_fallback_api_key is required when the fallback model uses another endpoint"
+            )
+        return self
 
     @model_validator(mode="after")
     def require_rising_pauses(self) -> "Settings":
