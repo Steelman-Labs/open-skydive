@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from open_skydive.voice.transcription import StartUtterance
 
-type SpeechBackend = Literal["parakeet", "gigaam", "whisper"]
+type SpeechBackend = Literal["parakeet", "gigaam", "gigaam-dev", "whisper"]
 
 
 @dataclass(frozen=True)
@@ -17,6 +17,7 @@ class Backend:
 BACKENDS: dict[SpeechBackend, Backend] = {
     "parakeet": Backend("open_skydive.voice.backends.parakeet", None),
     "gigaam": Backend("open_skydive.voice.backends.gigaam", "gigaam"),
+    "gigaam-dev": Backend("open_skydive.voice.backends.gigaam_dev", None),
     "whisper": Backend("open_skydive.voice.backends.whisper", "whisper"),
 }
 
