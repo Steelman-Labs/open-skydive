@@ -41,7 +41,11 @@ def cli(monkeypatch):
 
 
 def pcm_of(seconds: float) -> bytes:
-    return bytes(2 * round(seconds * SAMPLE_RATE))
+    return np.full(round(seconds * SAMPLE_RATE), 5000, dtype="<i2").tobytes()
+
+
+def loud(seconds: float) -> np.ndarray:
+    return np.full(round(seconds * SAMPLE_RATE), 0.1, dtype=np.float32)
 
 
 def cli_run(monkeypatch, *results):
@@ -115,12 +119,35 @@ def test_a_missing_checkpoint_fails_at_load_with_its_path(cli, tmp_path):
 
 def test_short_snapshots_skip_the_cli(checkpoint, monkeypatch):
     def unexpected(command, **options):
-        raise AssertionError("the CLI must not run for a snapshot under MIN_SAMPLES")
+        raise AssertionError("the CLI must not run for a snapshot that is too short or quiet")
 
     monkeypatch.setattr(gigaam_dev.subprocess, "run", unexpected)
     decoder = gigaam_dev.GigaAMDevDecoder(Path("/opt/bin/transcribe-cli"), checkpoint)
 
     assert decoder(np.zeros(799, dtype=np.float32)) == []
+
+
+def test_room_noise_is_not_sent_to_the_cli(checkpoint, monkeypatch):
+    def unexpected(command, **options):
+        raise AssertionError("the CLI must not run for room noise")
+
+    monkeypatch.setattr(gigaam_dev.subprocess, "run", unexpected)
+    decoder = gigaam_dev.GigaAMDevDecoder(Path("/opt/bin/transcribe-cli"), checkpoint)
+    noise = np.random.default_rng(1).normal(0, 0.008, SAMPLE_RATE).astype(np.float32)
+
+    assert decoder(noise) == []
+
+
+def test_a_brief_loud_blip_below_the_speech_length_is_ignored(checkpoint, monkeypatch):
+    def unexpected(command, **options):
+        raise AssertionError("the CLI must not run for a blip shorter than speech")
+
+    monkeypatch.setattr(gigaam_dev.subprocess, "run", unexpected)
+    decoder = gigaam_dev.GigaAMDevDecoder(Path("/opt/bin/transcribe-cli"), checkpoint)
+    blip = np.zeros(SAMPLE_RATE, dtype=np.float32)
+    blip[: 2 * gigaam_dev.FRAME_SAMPLES] = 0.1
+
+    assert decoder(blip) == []
 
 
 def test_the_decoder_runs_the_cli_on_a_16khz_mono_wav_and_removes_it(checkpoint, monkeypatch):
@@ -147,7 +174,7 @@ def test_the_decoder_runs_the_cli_on_a_16khz_mono_wav_and_removes_it(checkpoint,
     monkeypatch.setattr(gigaam_dev.subprocess, "run", run)
     decoder = gigaam_dev.GigaAMDevDecoder(Path("/opt/bin/transcribe-cli"), checkpoint)
 
-    words = decoder(np.zeros(SAMPLE_RATE, dtype=np.float32))
+    words = decoder(loud(1.0))
 
     assert words == [
         Word("Привет", 0.0, 0.12),
@@ -166,7 +193,7 @@ def test_a_failing_cli_reports_its_last_stderr_line(checkpoint, monkeypatch):
     decoder = gigaam_dev.GigaAMDevDecoder(Path("/opt/bin/transcribe-cli"), checkpoint)
 
     with pytest.raises(TranscriptionError, match="exit code 3: failed to load model"):
-        decoder(np.zeros(SAMPLE_RATE, dtype=np.float32))
+        decoder(loud(1.0))
 
 
 def test_a_cli_timeout_becomes_a_transcription_error(checkpoint, monkeypatch):
@@ -174,7 +201,7 @@ def test_a_cli_timeout_becomes_a_transcription_error(checkpoint, monkeypatch):
     decoder = gigaam_dev.GigaAMDevDecoder(Path("/opt/bin/transcribe-cli"), checkpoint)
 
     with pytest.raises(TranscriptionError, match="GigaAM-Dev inference failed"):
-        decoder(np.zeros(SAMPLE_RATE, dtype=np.float32))
+        decoder(loud(1.0))
 
 
 def test_two_snapshots_that_agree_make_the_words_stable(cli, checkpoint, monkeypatch):

@@ -18,8 +18,11 @@ from open_skydive.voice.transcription import (
 
 CLI_NAME = "transcribe-cli"
 CLI_TIMEOUT_S = 60.0
-# Below this many samples (50 ms at 16 kHz) the encoder has too few frames for a word.
-MIN_SAMPLES = 800
+# GigaAM-Dev turns quiet room noise into a lone "Okay.". Real speech has
+# several 30 ms frames at this RMS or louder; room noise has none.
+FRAME_SAMPLES = SAMPLE_RATE * 30 // 1000
+SPEECH_RMS = 0.02
+MIN_SPEECH_FRAMES = 3
 WORD_MARK = "\u2581"
 TOKEN_TIMING = re.compile(r"^\s*\[\s*([0-9.]+)\s*->\s*([0-9.]+)\]\s+p=[0-9.eE+-]+\s+(.*)$")
 
@@ -47,13 +50,22 @@ def find_cli() -> Path:
     return Path(path)
 
 
+def has_speech(samples: np.ndarray) -> bool:
+    frames = samples.size // FRAME_SAMPLES
+    if frames == 0:
+        return False
+    window = samples[: frames * FRAME_SAMPLES].reshape(frames, FRAME_SAMPLES)
+    loud = np.sqrt(np.mean(window**2, axis=1)) >= SPEECH_RMS
+    return int(np.count_nonzero(loud)) >= MIN_SPEECH_FRAMES
+
+
 class GigaAMDevDecoder:
     def __init__(self, cli: Path, checkpoint: Path) -> None:
         self._cli = cli
         self._checkpoint = checkpoint
 
     def __call__(self, samples: np.ndarray) -> list[Word]:
-        if samples.size < MIN_SAMPLES:
+        if not has_speech(samples):
             return []
         wav = write_wav(samples)
         try:
