@@ -10,6 +10,10 @@ from open_skydive.settings import Settings, SettingsError, Timings
 REQUIRED_ENV_NAMES = ("OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL")
 OPTIONAL_ENV_NAMES = (
     "OPENAI_MODEL_PARAMS",
+    "OPENAI_FALLBACK_BASE_URL",
+    "OPENAI_FALLBACK_API_KEY",
+    "OPENAI_FALLBACK_MODEL",
+    "OPENAI_FALLBACK_MODEL_PARAMS",
     "COMPACT_TOKENS",
     "KEEP_TURNS",
     "MODEL_RETRIES",
@@ -41,6 +45,7 @@ TIMING_ENV = {
 }
 SESSION_ENV = {"SESSIONS_DIR": "tmp/sessions", "SESSION_IDLE_S": "300"}
 SECRET = "sk-test-secret-value"
+FALLBACK_SECRET = "sk-test-fallback-secret-value"
 
 
 @pytest.fixture
@@ -281,6 +286,139 @@ def test_model_params_must_be_a_json_object(valid_env: pytest.MonkeyPatch, text:
 
     with pytest.raises(SettingsError, match="openai_model_params"):
         Settings.load()
+
+
+def test_no_fallback_model_is_set_by_default(valid_env: pytest.MonkeyPatch):
+    settings = Settings.load()
+
+    assert settings.openai_fallback_base_url is None
+    assert settings.openai_fallback_api_key is None
+    assert settings.openai_fallback_model is None
+    assert settings.openai_fallback_model_params == {}
+
+
+def test_load_reads_the_fallback_settings(valid_env: pytest.MonkeyPatch):
+    valid_env.setenv("OPENAI_FALLBACK_BASE_URL", "https://backup.example.com/v1")
+    valid_env.setenv("OPENAI_FALLBACK_API_KEY", FALLBACK_SECRET)
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "gpt-fallback")
+    valid_env.setenv("OPENAI_FALLBACK_MODEL_PARAMS", '{"temperature": 0.2}')
+
+    settings = Settings.load()
+
+    assert settings.openai_fallback_base_url == "https://backup.example.com/v1"
+    assert settings.openai_fallback_api_key is not None
+    assert settings.openai_fallback_api_key.get_secret_value() == FALLBACK_SECRET
+    assert settings.openai_fallback_model == "gpt-fallback"
+    assert settings.openai_fallback_model_params == {"temperature": 0.2}
+
+
+def test_the_fallback_model_can_share_the_primary_endpoint_and_key(valid_env: pytest.MonkeyPatch):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+
+    settings = Settings.load()
+
+    assert settings.openai_fallback_model == "backup-alias"
+    assert settings.openai_fallback_base_url is None
+    assert settings.openai_fallback_api_key is None
+
+
+@pytest.mark.parametrize("trailing", ["", "/"])
+def test_the_same_fallback_endpoint_needs_no_second_key(
+    valid_env: pytest.MonkeyPatch, trailing: str
+):
+    valid_env.setenv("OPENAI_BASE_URL", "https://api.example.com/v1/")
+    valid_env.setenv("OPENAI_FALLBACK_BASE_URL", f"https://api.example.com/v1{trailing}")
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+
+    assert Settings.load().openai_fallback_model == "backup-alias"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("OPENAI_FALLBACK_BASE_URL", "https://backup.example.com/v1"),
+        ("OPENAI_FALLBACK_API_KEY", FALLBACK_SECRET),
+        ("OPENAI_FALLBACK_MODEL_PARAMS", '{"temperature": 0.2}'),
+    ],
+)
+def test_fallback_settings_need_a_fallback_model(
+    valid_env: pytest.MonkeyPatch, name: str, value: str
+):
+    valid_env.setenv(name, value)
+
+    with pytest.raises(SettingsError, match="openai_fallback_model"):
+        Settings.load()
+
+
+def test_a_blank_fallback_model_is_rejected(valid_env: pytest.MonkeyPatch):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "  ")
+
+    with pytest.raises(SettingsError, match="openai_fallback_model"):
+        Settings.load()
+
+
+def test_another_fallback_endpoint_needs_its_own_key(valid_env: pytest.MonkeyPatch):
+    valid_env.setenv("OPENAI_FALLBACK_BASE_URL", "https://backup.example.com/v1")
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+
+    with pytest.raises(SettingsError, match="openai_fallback_api_key is required"):
+        Settings.load()
+
+    valid_env.setenv("OPENAI_FALLBACK_API_KEY", FALLBACK_SECRET)
+    assert Settings.load().openai_fallback_model == "backup-alias"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["ws://example.com/v1", "ftp://example.com", "example.com/v1", "http://", "https:///v1"],
+)
+def test_invalid_fallback_base_url_is_rejected(valid_env: pytest.MonkeyPatch, url: str):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+    valid_env.setenv("OPENAI_FALLBACK_API_KEY", FALLBACK_SECRET)
+    valid_env.setenv("OPENAI_FALLBACK_BASE_URL", url)
+
+    with pytest.raises(SettingsError, match="openai_fallback_base_url"):
+        Settings.load()
+
+
+@pytest.mark.parametrize("reserved", ["model", "input", "store", "include", "text"])
+def test_fallback_model_params_reject_reserved_names(valid_env: pytest.MonkeyPatch, reserved: str):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+    valid_env.setenv("OPENAI_FALLBACK_MODEL_PARAMS", f'{{"{reserved}": "x"}}')
+
+    with pytest.raises(SettingsError, match="openai_fallback_model_params"):
+        Settings.load()
+
+
+@pytest.mark.parametrize("text", ["[]", '"text"', "3", "not json", "{"])
+def test_fallback_model_params_must_be_a_json_object(valid_env: pytest.MonkeyPatch, text: str):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+    valid_env.setenv("OPENAI_FALLBACK_MODEL_PARAMS", text)
+
+    with pytest.raises(SettingsError, match="openai_fallback_model_params"):
+        Settings.load()
+
+
+def test_reserved_fallback_params_error_does_not_show_the_secret(valid_env: pytest.MonkeyPatch):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+    valid_env.setenv("OPENAI_FALLBACK_API_KEY", FALLBACK_SECRET)
+    valid_env.setenv("OPENAI_FALLBACK_MODEL_PARAMS", f'{{"model": "{FALLBACK_SECRET}"}}')
+
+    with pytest.raises(SettingsError) as error:
+        Settings.load()
+
+    assert FALLBACK_SECRET not in str(error.value)
+
+
+def test_the_summary_and_representation_hide_the_fallback_key(valid_env: pytest.MonkeyPatch):
+    valid_env.setenv("OPENAI_FALLBACK_MODEL", "backup-alias")
+    valid_env.setenv("OPENAI_FALLBACK_API_KEY", FALLBACK_SECRET)
+
+    settings = Settings.load()
+
+    assert "openai_fallback_api_key" not in settings.summary
+    assert FALLBACK_SECRET not in str(settings.summary)
+    assert FALLBACK_SECRET not in repr(settings) + str(settings)
 
 
 @pytest.mark.parametrize(

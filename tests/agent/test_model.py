@@ -1,7 +1,7 @@
 import asyncio
 import json
-from email.utils import format_datetime
 from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from typing import Any
 
 import httpx
@@ -12,15 +12,22 @@ from open_skydive.agent.model import (
     RESERVED_MODEL_PARAMS,
     Model,
     ModelError,
+    ModelReply,
+    Purpose,
     ReplyCut,
     Verdict,
     VerdictReading,
-    ModelReply,
-    Purpose,
 )
 from open_skydive.settings import Settings
 
 KEY = "sk-test-secret-123"
+FALLBACK_KEY = "sk-test-fallback-456"
+FALLBACK = {
+    "openai_fallback_base_url": "http://backup.test/v1",
+    "openai_fallback_api_key": FALLBACK_KEY,
+    "openai_fallback_model": "alias-fallback",
+    "openai_fallback_model_params": {"temperature": 0.2},
+}
 
 
 @pytest.fixture
@@ -529,13 +536,13 @@ class Waits:
 
 
 def complete_with_retries(
-    make_settings, task_record, handler, *, retries=2, on_text=None, jitter=lambda: 0.0
+    make_settings, task_record, handler, *, retries=2, on_text=None, jitter=lambda: 0.0, **overrides
 ):
     waits = Waits()
 
     async def go() -> ModelReply:
         model = Model(
-            make_settings(model_retries=retries),
+            make_settings(model_retries=retries, **overrides),
             task_record,
             transport=httpx.MockTransport(handler),
             sleep=waits,
@@ -818,6 +825,194 @@ def test_each_retry_is_logged_with_its_reason_and_wait(make_settings, task_recor
     assert "HTTP 503" in caplog.text
     assert "busy" in caplog.text
     assert "retry 1 of 2 in 0.50 s" in caplog.text
+
+
+def test_the_fallback_is_not_called_while_the_primary_answers(make_settings, task_record):
+    handler, seen = scripted(reply("from primary"))
+    go, _ = complete_with_retries(make_settings, task_record, handler, **FALLBACK)
+
+    assert asyncio.run(go()).text == "from primary"
+    assert len(seen) == 1
+    assert str(seen[0].url) == "http://gateway.test/v1/responses"
+
+
+def test_a_failing_primary_moves_the_request_to_the_fallback(make_settings, task_record):
+    handler, seen = scripted(
+        httpx.Response(500, text="down"),
+        httpx.Response(503, text="busy"),
+        httpx.Response(500, text="down"),
+        reply("from fallback"),
+    )
+    go, waits = complete_with_retries(make_settings, task_record, handler, **FALLBACK)
+
+    result = asyncio.run(go())
+
+    assert result.text == "from fallback"
+    assert [str(request.url) for request in seen] == [
+        "http://gateway.test/v1/responses",
+        "http://gateway.test/v1/responses",
+        "http://gateway.test/v1/responses",
+        "http://backup.test/v1/responses",
+    ]
+    assert [request.headers["authorization"] for request in seen] == [
+        f"Bearer {KEY}",
+        f"Bearer {KEY}",
+        f"Bearer {KEY}",
+        f"Bearer {FALLBACK_KEY}",
+    ]
+    bodies = [json.loads(request.content) for request in seen]
+    assert [body["model"] for body in bodies] == [
+        "alias-a",
+        "alias-a",
+        "alias-a",
+        "alias-fallback",
+    ]
+    assert [body.get("temperature") for body in bodies] == [None, None, None, 0.2]
+    assert waits.seconds == [0.5, 1.0]
+
+
+def test_a_client_error_on_the_primary_moves_to_the_fallback_without_retries(
+    make_settings, task_record
+):
+    handler, seen = scripted(
+        httpx.Response(401, text=f"bad primary key {KEY}"), reply("from fallback")
+    )
+    go, waits = complete_with_retries(make_settings, task_record, handler, **FALLBACK)
+
+    assert asyncio.run(go()).text == "from fallback"
+    assert len(seen) == 2
+    assert waits.seconds == []
+
+
+def test_the_fallback_can_reuse_the_primary_endpoint_and_key(make_settings, task_record):
+    handler, seen = scripted(httpx.Response(404, text="no such model"), reply("ok"))
+    go, _ = complete_with_retries(
+        make_settings,
+        task_record,
+        handler,
+        openai_model_params={"temperature": 0.1},
+        openai_fallback_model="alias-fallback",
+    )
+
+    asyncio.run(go())
+
+    assert [str(request.url) for request in seen] == [
+        "http://gateway.test/v1/responses",
+        "http://gateway.test/v1/responses",
+    ]
+    assert [request.headers["authorization"] for request in seen] == [f"Bearer {KEY}"] * 2
+    bodies = [json.loads(request.content) for request in seen]
+    assert [body["model"] for body in bodies] == ["alias-a", "alias-fallback"]
+    assert bodies[0]["temperature"] == 0.1
+    assert "temperature" not in bodies[1]
+
+
+def test_each_endpoint_gets_its_own_retry_budget(make_settings, task_record):
+    handler, seen = scripted(
+        httpx.Response(500),
+        httpx.Response(500),
+        httpx.Response(500),
+        reply("from fallback"),
+    )
+    go, waits = complete_with_retries(make_settings, task_record, handler, retries=1, **FALLBACK)
+
+    assert asyncio.run(go()).text == "from fallback"
+    assert len(seen) == 4
+    assert waits.seconds == [0.5, 0.5]
+
+
+def test_both_endpoints_failing_names_both_failures_and_hides_both_keys(make_settings, task_record):
+    handler, seen = scripted(
+        httpx.Response(500, text=f"primary boom {KEY}"),
+        httpx.Response(500, text=f"primary boom {KEY}"),
+        httpx.Response(401, text=f"fallback rejected {FALLBACK_KEY}"),
+    )
+    go, waits = complete_with_retries(make_settings, task_record, handler, retries=1, **FALLBACK)
+
+    with pytest.raises(ModelError) as raised:
+        asyncio.run(go())
+
+    message = str(raised.value)
+    assert not isinstance(raised.value, ReplyCut)
+    assert "primary model failed" in message
+    assert "fallback model failed" in message
+    assert "500" in message
+    assert "401" in message
+    assert "primary boom" in message
+    assert "fallback rejected" in message
+    assert KEY not in message
+    assert FALLBACK_KEY not in message
+    assert len(seen) == 3
+    assert waits.seconds == [0.5]
+
+
+def test_an_invalid_primary_reply_uses_the_fallback(make_settings, task_record):
+    handler, seen = scripted(stream(completed({})), reply("ok"))
+    go, _ = complete_with_retries(make_settings, task_record, handler, **FALLBACK)
+
+    assert asyncio.run(go()).text == "ok"
+    assert len(seen) == 2
+
+
+def test_a_primary_stream_that_showed_text_is_cut_not_replayed(make_settings, task_record):
+    heard: list[str] = []
+
+    async def on_text(text):
+        heard.append(text)
+
+    cut = stream(
+        {"type": "response.output_item.added", "item": {"type": "message"}},
+        {"type": "response.output_text.delta", "delta": '{"kind":'},
+    )
+    handler, seen = scripted(cut, reply("ok"))
+    go, waits = complete_with_retries(
+        make_settings, task_record, handler, on_text=on_text, **FALLBACK
+    )
+
+    with pytest.raises(ReplyCut):
+        asyncio.run(go())
+
+    assert heard == ['{"kind":']
+    assert len(seen) == 1
+    assert waits.seconds == []
+
+
+def test_a_reply_streamed_by_the_fallback_is_heard(make_settings, task_record):
+    heard: list[str] = []
+
+    async def on_text(text):
+        heard.append(text)
+
+    handler, seen = scripted(
+        httpx.Response(502, text="bad gateway"),
+        reply('{"a": 1}', chunks=['{"a"', ": 1}"]),
+    )
+    go, _ = complete_with_retries(
+        make_settings, task_record, handler, retries=0, on_text=on_text, **FALLBACK
+    )
+
+    result = asyncio.run(go())
+
+    assert result.text == '{"a": 1}'
+    assert heard == ['{"a"', '{"a": 1}']
+    assert len(seen) == 2
+
+
+def test_the_reply_event_names_the_fallback_model_that_answered(make_settings, task_record):
+    handler, _ = scripted(httpx.Response(503, text="busy"), reply("ok"))
+    go, _ = complete_with_retries(make_settings, task_record, handler, retries=0, **FALLBACK)
+
+    asyncio.run(go())
+
+    events = [
+        json.loads(line)
+        for line in (task_record.session.folder / "events.jsonl").read_text().splitlines()
+    ]
+    request_event = next(event for event in events if event["kind"] == "model_request")
+    reply_event = next(event for event in events if event["kind"] == "model_reply")
+    assert request_event["model"] == "alias-a"
+    assert reply_event["model"] == "alias-fallback"
+    assert reply_event["text"] == "ok"
 
 
 def test_usage_is_read_from_the_response_and_recorded(make_settings, task_record):

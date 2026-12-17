@@ -129,6 +129,40 @@ class ModelReply:
         )
 
 
+@dataclass(frozen=True)
+class ModelEndpoint:
+    url: str
+    key: str
+    model: str
+    params: dict[str, Any]
+
+
+def build_endpoints(settings: "Settings") -> tuple[ModelEndpoint, ...]:
+    primary = ModelEndpoint(
+        url=settings.openai_base_url.rstrip("/") + "/responses",
+        key=settings.openai_api_key.get_secret_value(),
+        model=settings.openai_model,
+        params=dict(settings.openai_model_params),
+    )
+    if settings.openai_fallback_model is None:
+        return (primary,)
+    fallback_url = settings.openai_fallback_base_url
+    if fallback_url is None:
+        fallback_url = settings.openai_base_url
+    fallback_key = settings.openai_fallback_api_key
+    return (
+        primary,
+        ModelEndpoint(
+            url=fallback_url.rstrip("/") + "/responses",
+            key=(
+                fallback_key if fallback_key is not None else settings.openai_api_key
+            ).get_secret_value(),
+            model=settings.openai_fallback_model,
+            params=dict(settings.openai_fallback_model_params),
+        ),
+    )
+
+
 class Model:
     def __init__(
         self,
@@ -138,10 +172,7 @@ class Model:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random.random,
     ) -> None:
-        self._url = settings.openai_base_url.rstrip("/") + "/responses"
-        self._key = settings.openai_api_key.get_secret_value()
-        self._model = settings.openai_model
-        self._params = dict(settings.openai_model_params)
+        self._endpoints = build_endpoints(settings)
         self._record = record
         self._retries = settings.model_retries
         self._sleep = sleep
@@ -159,24 +190,17 @@ class Model:
     async def complete(
         self, items: list[dict], purpose: Purpose, on_text: TextHandler | None = None
     ) -> ModelReply:
-        request = ModelRequest(
-            model=self._model,
-            input=items,
-            store=False,
-            include=INCLUDE_REASONING,
-            text=JSON_OBJECT,
-            stream=True,
-        )
+        primary = self._endpoints[0]
         self._record.event(
             EventKind.MODEL_REQUEST,
             purpose=purpose,
-            model=self._model,
-            params=self._params,
+            model=primary.model,
+            params=primary.params,
             input=recorded_input(items, self._record),
         )
         started = time.monotonic()
         try:
-            payload, reply = await self._send(request.body(self._params), on_text)
+            payload, reply, endpoint = await self._send(items, on_text)
         except ModelError as error:
             self._record.event(
                 EventKind.MODEL_ERROR,
@@ -193,6 +217,7 @@ class Model:
         self._record.event(
             EventKind.MODEL_REPLY,
             purpose=purpose,
+            model=endpoint.model,
             text=reply.text,
             response=payload,
             usage=reply.usage,
@@ -242,12 +267,49 @@ class Model:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def _send(self, body: dict, on_text: TextHandler | None) -> tuple[dict, ModelReply]:
+    async def _send(
+        self, items: list[dict], on_text: TextHandler | None
+    ) -> tuple[dict, ModelReply, ModelEndpoint]:
         relay = None if on_text is None else _TextRelay(on_text)
+        primary_failure: ModelError | None = None
+        for index, endpoint in enumerate(self._endpoints):
+            try:
+                payload, reply = await self._ask(endpoint, items, relay)
+                return payload, reply, endpoint
+            except ModelError as error:
+                if relay is not None and relay.handed:
+                    raise
+                if index < len(self._endpoints) - 1:
+                    primary_failure = error
+                    logger.warning(
+                        "model request failed: %s; trying the fallback model %s",
+                        error,
+                        self._endpoints[index + 1].model,
+                    )
+                    continue
+                if primary_failure is None:
+                    raise
+                raise ModelError(
+                    f"primary model failed: {primary_failure}; fallback model failed: {error}"
+                ) from None
+        raise ModelError("no model endpoint is configured")
+
+    async def _ask(
+        self, endpoint: ModelEndpoint, items: list[dict], relay: "_TextRelay | None"
+    ) -> tuple[dict, ModelReply]:
+        request = ModelRequest(
+            model=endpoint.model,
+            input=items,
+            store=False,
+            include=INCLUDE_REASONING,
+            text=JSON_OBJECT,
+            stream=True,
+        )
+        body = request.body(endpoint.params)
         retries_used = 0
         while True:
             try:
-                payload = await self._attempt(body, relay)
+                payload = await self._attempt(endpoint, body, relay)
             except _Transient as failure:
                 if relay is not None and relay.handed:
                     raise ReplyCut(
@@ -274,11 +336,13 @@ class Model:
         backoff_s = min(FIRST_BACKOFF_S * 2**retries_used, LAST_BACKOFF_S)
         return backoff_s * (1 - MAX_JITTER_SHARE * self._jitter())
 
-    async def _attempt(self, body: dict, on_text: TextHandler | None) -> Any:
-        headers = {"Authorization": f"Bearer {self._key}"}
+    async def _attempt(
+        self, endpoint: ModelEndpoint, body: dict, on_text: TextHandler | None
+    ) -> Any:
+        headers = {"Authorization": f"Bearer {endpoint.key}"}
         try:
             async with self._client.stream(
-                "POST", self._url, json=body, headers=headers
+                "POST", endpoint.url, json=body, headers=headers
             ) as response:
                 if response.status_code != httpx.codes.OK:
                     await response.aread()
@@ -370,7 +434,10 @@ class Model:
         return texts[0]
 
     def _redact(self, text: str) -> str:
-        return text.replace(self._key, "[redacted]")
+        for endpoint in self._endpoints:
+            if endpoint.key:
+                text = text.replace(endpoint.key, "[redacted]")
+        return text
 
 
 def read_retry_after(value: str | None) -> float | None:
