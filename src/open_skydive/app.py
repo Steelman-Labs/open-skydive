@@ -810,6 +810,7 @@ def main() -> None:
                 settings.dexter_pointer_retries,
                 settings.dexter_idle_replays,
                 settings.wait_still_s,
+                trace_dir=record.pointer_dir,
             ),
             model,
             app.conversation,

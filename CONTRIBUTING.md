@@ -3,9 +3,9 @@
 ## Workflow
 
 - Branching: `main` is stable
-- Work branches off `dev`, merges back to `dev`. Default PR base is `dev`.
+- Work branches off `main` and merges back to `main`. Default PR base is `main`.
 - CI runs on every PR and every push to `main`. It runs ruff, the import contracts and the tests on a macOS runner.
-- Merge into `dev` only what's certain to be reused and stable. Throwaway scripts stay in `tmp/`, uncommitted.
+- Merge into `main` only what's certain to be reused and stable. Throwaway scripts stay in `tmp/`, uncommitted.
 
 ### Guidelines for agents
 
