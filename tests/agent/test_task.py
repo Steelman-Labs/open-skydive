@@ -1046,8 +1046,9 @@ async def test_a_say_followed_by_a_submit_keeps_the_task_going(h):
     h.task.send(instruction("Write a title"), None)
     await h.reply(1, "say")
     await h.reply(2, "submit_ab")
-    await h.until(lambda: h.desktop.applied(), "apply")
+    await h.event("acting")
 
+    assert h.desktop.applied()
     assert [e.text for e in h.events if e.kind == "acting"] == ["Sent 2 steps."]
     assert len(h.model.requests) == 2
     assert h.phases == ["thinking"]
@@ -1073,6 +1074,7 @@ async def test_a_continue_while_the_batch_runs_shows_acting_once(h):
     h.desktop.show(running=True, pending=("x",))
     h.task.send(instruction("Write a title"), None)
     await h.reply(1, "continue")
+    await h.event("acting")
     await asyncio.sleep(0.05)
 
     assert h.phases == ["thinking"]
