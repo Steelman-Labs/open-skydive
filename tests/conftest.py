@@ -1,6 +1,7 @@
 import time
 
 import pytest
+from vla_client.screen import MouseCommand, ScreenPoint
 
 from open_skydive.session_record import SessionRecord, TaskRecord
 
@@ -12,8 +13,6 @@ def task_record(tmp_path):
 
 @pytest.fixture
 def pointer_input():
-    from vla_client.screen import MouseCommand, ScreenPoint
-
     def enable(thin):
         play = thin.play_pointer
         thin.commands = [MouseCommand(ScreenPoint(120, 80), True, False, 0)]
