@@ -3,10 +3,10 @@
 ## Workflow
 
 - Branching: `main` is stable
-- Work branches off `dev`, merges back to `dev`. Default PR base is `dev`.
+- Work branches off `main` and merges back to `main`. Default PR base is `main`.
 - Open PRs as drafts. CI runs only on non-draft PRs. Mark ready for review when the PR needs checks.
 - Every push flips the PR back to draft. Undraft explicitly (button, or `gh pr ready <n>`) to run CI on the new commits.
-- Merge into `dev` only what's certain to be reused and stable. Throwaway scripts stay in `tmp/`, uncommitted.
+- Merge into `main` only what's certain to be reused and stable. Throwaway scripts stay in `tmp/`, uncommitted.
 
 ### Guidelines for agents
 
