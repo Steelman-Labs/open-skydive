@@ -2025,6 +2025,7 @@ def real_desktop(dexter):
         4,
         3,
         1.0,
+        trace_dir=None,
     )
 
 

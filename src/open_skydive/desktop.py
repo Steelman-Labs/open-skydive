@@ -9,6 +9,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache, cached_property
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_args
 
 from dexter_client import (
@@ -391,7 +392,10 @@ class Desktop:
         pointer_retries: int,
         idle_replays: int,
         wait_still_s: float,
+        *,
+        trace_dir: Path | None,
     ) -> None:
+        self.trace_dir = trace_dir
         self.wait_still_s = wait_still_s
         self.pointer_retries = pointer_retries
         self.idle_replays = idle_replays
@@ -422,6 +426,7 @@ class Desktop:
             prompt=None,
             takeover_s=TAKEOVER_S,
             link_loss=LinkLoss.KEEP_LOCAL,
+            trace_dir=self.trace_dir,
         )
         with self.guard:
             self.session = session

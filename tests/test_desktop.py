@@ -151,7 +151,7 @@ class Rig:
         self.factory.configure = fakes.fake_thin.FakeThin.ready
         monkeypatch.setattr(session_module, "make_thin_session", self.factory)
         self.screen = self.adapter.fake_desktop
-        self.desktop = Desktop(self.adapter, ADDRESS, 3.0, 1.0, 4, 3, 1.0)
+        self.desktop = Desktop(self.adapter, ADDRESS, 3.0, 1.0, 4, 3, 1.0, trace_dir=None)
 
     @property
     def thin(self):
@@ -1619,6 +1619,19 @@ def test_pointer_window_and_area_report_the_input_in_frame_pixels(rig):
     assert line.count("left press") == 1
     assert "left press at pixel (" in line
     assert "5 scroll ticks down at pixel (" in line
+
+
+def test_a_desktop_with_a_trace_folder_traces_each_pointer_step_there(monkeypatch, tmp_path):
+    made = Rig(load_fakes(monkeypatch), monkeypatch)
+    made.desktop = Desktop(made.adapter, ADDRESS, 3.0, 1.0, 4, 3, 1.0, trace_dir=tmp_path / "pointer")
+    made.desktop.open()
+    try:
+        made.thin.ends_with = PointerHow.COMPLETE
+        submit(made, pointer("a", "Click the title field"))
+        made.settle()
+        assert [trace.directory for trace in made.thin.traces] == [tmp_path / "pointer" / "a"]
+    finally:
+        made.desktop.close()
 
 
 def test_a_pointer_with_only_a_window_passes_the_window_to_dexter(rig):
