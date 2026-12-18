@@ -1618,7 +1618,8 @@ def test_pointer_window_and_area_record_real_input(rig):
     assert f"pointer:Select:{Rect(100,50,200,100)}:3" in rig.thin.calls
     line = next(line for line in news.results if "left press" in line)
     assert line.count("left press") == 1
-    assert "(120, 80)" in line and "scrolled down 5 ticks" in line
+    assert "(120, 80)" in line
+    assert "scrolled down 5 ticks" in line
 
 
 def test_pointer_lets_the_cursor_cross_outside_the_area_before_a_press_inside(rig):
