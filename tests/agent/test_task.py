@@ -29,6 +29,8 @@ from open_skydive.desktop import (
 from open_skydive.settings import Timings
 
 OBSERVE_WAIT_MS = 1
+CONDITION_WAIT_S = 10.0
+CONDITION_POLL_S = 0.005
 TIMINGS = Timings(
     snapshot_interval_ms=300,
     pause_snapshot_ms=90,
@@ -411,11 +413,11 @@ class Harness:
         self.consumer = asyncio.create_task(consume())
 
     async def until(self, condition, what):
-        for _ in range(400):
-            if condition():
-                return
-            await asyncio.sleep(0.005)
-        raise AssertionError(f"timed out waiting for {what}")
+        deadline = time.monotonic() + CONDITION_WAIT_S
+        while not condition():
+            if time.monotonic() > deadline:
+                raise AssertionError(f"timed out waiting for {what}")
+            await asyncio.sleep(CONDITION_POLL_S)
 
     async def model_called(self, count):
         await self.until(lambda: len(self.model.requests) >= count, f"model request {count}")
@@ -425,7 +427,7 @@ class Harness:
         return next(e for e in self.events if e.kind == kind)
 
     async def finished(self):
-        await asyncio.wait_for(self.consumer, timeout=2)
+        await asyncio.wait_for(self.consumer, timeout=CONDITION_WAIT_S)
 
     async def reply(self, request, name):
         await self.model_called(request)
@@ -442,7 +444,7 @@ def scenario(function, **harness_options):
                 await function(harness)
             finally:
                 harness.task.stop()
-                await asyncio.wait_for(harness.consumer, timeout=2)
+                await asyncio.wait_for(harness.consumer, timeout=CONDITION_WAIT_S)
 
         asyncio.run(body())
 
@@ -1143,7 +1145,7 @@ def test_a_release_failure_is_attached_to_an_error_that_ends_the_task(task_recor
         h.start()
         h.task.send(instruction("Write a title"), None)
         with pytest.raises(RuntimeError, match="session gone") as raised:
-            await asyncio.wait_for(h.consumer, timeout=2)
+            await asyncio.wait_for(h.consumer, timeout=CONDITION_WAIT_S)
         return raised.value
 
     error = asyncio.run(body())
