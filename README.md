@@ -62,6 +62,8 @@ uv sync
 uv run dexter-server serve --host 127.0.0.1 --port 8765 --device mlx
 ```
 
+The server stops by itself after 15 minutes without use. Run the last command again to start it, or add `--keep-running` to keep it up until you stop it.
+
 Set `DEXTER_SERVER_URL` to `ws://127.0.0.1:8765/ws` to use this server. The MLX server has 700 ms or more of round-trip latency. The model was not trained for that delay, so some gestures fail. For better results, run the server on a 4090-class GPU and set `DEXTER_SERVER_URL` to its address.
 
 ## Settings
