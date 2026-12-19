@@ -54,6 +54,7 @@ class FakeEvent:
 INBOX_WAIT_S = 30.0
 SESSION_IDLE_S = 300
 TASK_ENDS_WITHIN_S = 5.0
+APP_THREADS = ("task-loop", "dexter-check")
 HANG_WAIT_S = 5.0
 REPLY_WAIT_S = 30.0
 WORD_S = 0.3
@@ -377,6 +378,13 @@ class Rig:
     dexter_check: FakeDexterCheck
 
 
+def join_app_threads():
+    for thread in threading.enumerate():
+        if thread.name in APP_THREADS:
+            thread.join(TASK_ENDS_WITHIN_S)
+            assert not thread.is_alive(), f"the {thread.name} thread outlived its app"
+
+
 @pytest.fixture
 def rig(qtbot, monkeypatch, tmp_path):
     exits = []
@@ -441,6 +449,7 @@ def rig(qtbot, monkeypatch, tmp_path):
             task.hang.set()
         task.inbox.put(None)
         assert task.finished.wait(TASK_ENDS_WITHIN_S)
+    join_app_threads()
 
 
 def speak(rig, text, utterance_id=1):
@@ -1898,6 +1907,7 @@ def build_stack(qtbot, monkeypatch, tmp_path):
         stack.app.quit()
         QCoreApplication.processEvents()
         stack.panel.close()
+    join_app_threads()
 
 
 SUBMIT_DRAFT = {
