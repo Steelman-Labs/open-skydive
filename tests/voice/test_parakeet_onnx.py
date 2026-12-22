@@ -69,7 +69,7 @@ def test_a_checkpoint_that_cannot_load_fails_at_load_with_its_name(onnx):
         import_module(MODULE).load(MODEL)
 
 
-def test_sub_word_tokens_and_punctuation_join_into_words():
+def test_sub_word_tokens_and_punctuation_join_into_words(onnx):
     decoder = import_module(MODULE).words_of(
         result(
             (" D", 0.0, 0.16),
@@ -86,7 +86,7 @@ def test_sub_word_tokens_and_punctuation_join_into_words():
     ]
 
 
-def test_blank_tokens_are_skipped():
+def test_blank_tokens_are_skipped(onnx):
     words = import_module(MODULE).words_of(
         result((" ", 0.0, 0.1), (" go", 0.1, 0.4), (" ", 0.4, 0.5))
     )
@@ -94,7 +94,7 @@ def test_blank_tokens_are_skipped():
     assert [word.text for word in words] == ["go"]
 
 
-def test_missing_end_timestamps_fall_back_to_the_start_times():
+def test_missing_end_timestamps_fall_back_to_the_start_times(onnx):
     missing = SimpleNamespace(
         text=" go", tokens=[" go"], timestamps=[0.1], end_timestamps=None, logprobs=None
     )
@@ -104,7 +104,7 @@ def test_missing_end_timestamps_fall_back_to_the_start_times():
     assert words == [Word("go", 0.1, 0.1)]
 
 
-def test_a_result_without_timestamps_is_an_error():
+def test_a_result_without_timestamps_is_an_error(onnx):
     empty = SimpleNamespace(text="go", tokens=[" go"], timestamps=None, end_timestamps=None)
 
     with pytest.raises(TranscriptionError, match="no token timestamps"):
