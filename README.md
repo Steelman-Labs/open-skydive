@@ -36,7 +36,7 @@ Fill in `.env`, then start the app:
 uv run open-skydive
 ```
 
-On Windows, `copy .env.example .env` replaces the `cp` line. The rest is the same.
+On Windows, `copy .env.example .env` replaces the `cp` line. The rest is the same. You can also double-click `open-skydive.cmd` in the checkout folder to start the app; it keeps the window open when startup fails so the message stays readable.
 
 ## Mac app
 
