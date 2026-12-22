@@ -1,4 +1,5 @@
 import queue
+import sys
 import threading
 from collections import deque
 from dataclasses import dataclass
@@ -8,7 +9,13 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
-from open_skydive.voice.backends import parakeet
+if sys.platform == "win32":
+    from onnx_asr.asr import TimestampedResult
+
+    from open_skydive.voice.backends import parakeet_onnx as parakeet
+else:
+    from open_skydive.voice.backends import parakeet
+
 from open_skydive.voice.microphone import SAMPLE_RATE
 from open_skydive.voice.transcription import (
     Transcriber,
@@ -20,6 +27,8 @@ from open_skydive.voice.transcription import (
 
 WAIT_S = 5
 MODEL_ID = "mlx-community/parakeet-tdt-0.6b-v2"
+CHECKPOINT = "nemo-parakeet-tdt-0.6b-v2" if sys.platform == "win32" else MODEL_ID
+MIN_SAMPLES = SAMPLE_RATE // 10
 
 
 def word(text, start_s, end_s):
@@ -421,33 +430,32 @@ def segments_of(*words):
     return [FakeToken(f" {text}", start, end) for text, start, end in words]
 
 
-class FakeModel:
+class FakeBase:
     instances: ClassVar[list] = []
 
     def __init__(self, model):
         self.model = model
         self.thread = threading.current_thread()
-        self.preprocessor_config = None
         self.calls = []
         self.script = deque()
         self.failure = None
         self.gate = None
         self.entered = threading.Event()
-        FakeModel.instances.append(self)
+        type(self).instances.append(self)
 
-    def generate(self, mel):
-        self.calls.append(mel)
+    def next_tokens(self):
+        return (
+            self.script.popleft()
+            if self.script
+            else segments_of(("open", 0.0, 0.4), ("menu", 0.4, 0.8))
+        )
+
+    def wait_gate(self):
         self.entered.set()
         if self.gate is not None:
             assert self.gate.wait(timeout=WAIT_S)
         if self.failure is not None:
             raise self.failure
-        tokens = (
-            self.script.popleft()
-            if self.script
-            else segments_of(("open", 0.0, 0.4), ("menu", 0.4, 0.8))
-        )
-        return [FakeResult([FakeSentence(tokens)])]
 
     def block(self):
         self.gate = threading.Event()
@@ -458,11 +466,49 @@ class FakeModel:
         self.gate.set()
 
 
+if sys.platform == "win32":
+
+    class FakeModel(FakeBase):
+        def __init__(self, model, quantization=None):
+            super().__init__(model)
+            self.quantization = quantization
+
+        def with_timestamps(self):
+            return self
+
+        def recognize(self, samples, *, sample_rate):
+            self.calls.append(samples)
+            self.wait_gate()
+            tokens = self.next_tokens()
+            return TimestampedResult(
+                "",
+                [token.start for token in tokens],
+                [token.text for token in tokens],
+                None,
+                [token.end for token in tokens],
+            )
+
+else:
+
+    class FakeModel(FakeBase):
+        def __init__(self, model):
+            super().__init__(model)
+            self.preprocessor_config = None
+
+        def generate(self, mel):
+            self.calls.append(mel)
+            self.wait_gate()
+            return [FakeResult([FakeSentence(self.next_tokens())])]
+
+
 @pytest.fixture(autouse=True)
 def fake_model(monkeypatch):
     FakeModel.instances = []
-    monkeypatch.setattr(parakeet, "from_pretrained", FakeModel)
-    monkeypatch.setattr(parakeet, "get_logmel", lambda audio, config: np.array(audio))
+    if sys.platform == "win32":
+        monkeypatch.setattr(parakeet.onnx_asr, "load_model", FakeModel)
+    else:
+        monkeypatch.setattr(parakeet, "from_pretrained", FakeModel)
+        monkeypatch.setattr(parakeet, "get_logmel", lambda audio, config: np.array(audio))
     return FakeModel
 
 
@@ -500,15 +546,18 @@ def transcriber():
 def test_the_model_loads_on_the_worker_thread_that_decodes(transcriber):
     instance, model, _ = transcriber()
 
-    assert model.model == MODEL_ID
+    assert model.model == CHECKPOINT
     assert model.thread is instance._worker
 
 
 def test_a_model_that_fails_to_load_fails_the_constructor(monkeypatch):
-    def broken(model_id):
-        raise OSError(f"no such model {model_id}")
+    def broken(*args, **kwargs):
+        raise OSError("no such model")
 
-    monkeypatch.setattr(parakeet, "from_pretrained", broken)
+    if sys.platform == "win32":
+        monkeypatch.setattr(parakeet.onnx_asr, "load_model", broken)
+    else:
+        monkeypatch.setattr(parakeet, "from_pretrained", broken)
 
     with pytest.raises(TranscriptionError, match=f"Parakeet checkpoint {MODEL_ID}: no such model"):
         Transcriber(lambda: parakeet.load(MODEL_ID))
@@ -529,12 +578,14 @@ def test_one_model_serves_every_utterance(transcriber):
 def test_samples_reach_the_model_as_float32_in_unit_range(transcriber):
     instance, model, events = transcriber()
     pcm = np.array([0, 16384, -32768, 32767], dtype="<i2").tobytes()
+    if sys.platform == "win32":
+        pcm += np.zeros(MIN_SAMPLES - 4, dtype="<i2").tobytes()
 
     instance.listen(1, pcm)
     events.next()
 
     assert model.calls[0].dtype == np.float32
-    np.testing.assert_allclose(model.calls[0], [0.0, 0.5, -1.0, 32767 / 32768])
+    np.testing.assert_allclose(model.calls[0][:4], [0.0, 0.5, -1.0, 32767 / 32768])
 
 
 def test_sub_word_tokens_and_punctuation_join_into_words(transcriber):
