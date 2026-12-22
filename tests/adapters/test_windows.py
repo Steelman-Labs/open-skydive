@@ -405,6 +405,15 @@ def test_poll_activation_ignores_this_apps_own_window(rig):
     assert rig.windows.target == TARGET_WINDOW
 
 
+def test_poll_activation_ignores_a_window_that_names_no_process(rig):
+    rig.start()
+    rig.workspace.switch_to(0xDEAD)
+
+    rig.windows.poll_activation()
+
+    assert rig.windows.target == TARGET_WINDOW
+
+
 def test_restore_focus_raises_when_no_other_app_was_in_front(qapp):
     workspace = FakeWorkspace(front=OWN_WINDOW)
     windows = Windows(

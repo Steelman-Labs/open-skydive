@@ -125,10 +125,17 @@ dev = [
 
 [tool.ty.analysis]
 allowed-unresolved-imports = [
+    "AppKit",
+    "Quartz",
+    "dexter_adapter_mac",
     "gigaam",
     "torch",
+    "mlx",
+    "mlx.**",
     "mlx_whisper",
     "mlx_whisper.**",
+    "parakeet_mlx",
+    "parakeet_mlx.**",
     "onnx_asr",
     "onnx_asr.**",
     "faster_whisper",

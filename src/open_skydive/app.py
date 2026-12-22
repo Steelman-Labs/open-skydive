@@ -385,7 +385,7 @@ class App(QObject):
         self._tray.close()
 
     def _runs_unfinished(self, run: Run | None) -> bool:
-        ending = {run, *self._stopping} - {None}
+        ending = {ended for ended in (run, *self._stopping) if ended is not None}
         pending = [ended.future for ended in ending if ended.future is not None]
         _, not_done = wait(pending, timeout=SHUTDOWN_WAIT_S)
         return bool(not_done)

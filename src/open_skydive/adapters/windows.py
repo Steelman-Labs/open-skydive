@@ -253,9 +253,18 @@ class Windows:
         poller.start()
         self.poller = poller
 
-    def poll_activation(self) -> None:
+    def other_front_window(self) -> int | None:
         front = self.workspace.frontmost()
-        if front is not None and self.workspace.process_id(front) != self.own_pid:
+        if front is None:
+            return None
+        pid = self.workspace.process_id(front)
+        if pid in (0, self.own_pid):
+            return None
+        return front
+
+    def poll_activation(self) -> None:
+        front = self.other_front_window()
+        if front is not None:
             self.note_activation(front)
 
     def note_activation(self, window: int) -> None:
@@ -305,6 +314,6 @@ class Windows:
         calls.post(run)
 
     def remember_target(self) -> None:
-        front = self.workspace.frontmost()
-        if front is not None and self.workspace.process_id(front) != self.own_pid:
+        front = self.other_front_window()
+        if front is not None:
             self.note_activation(front)
