@@ -236,6 +236,22 @@ def test_a_tap_of_the_shortcut_toggles(rig):
     assert rig.calls == ["toggle"]
 
 
+def test_the_right_alt_key_the_listener_reports_as_alt_gr_toggles(rig):
+    listener = rig.start("alt_r")
+
+    listener.tap(Key.alt_gr)
+
+    assert rig.calls == ["toggle"]
+
+
+def test_a_keycode_carrying_the_shortcut_virtual_key_toggles(rig):
+    listener = rig.start("alt_r")
+
+    listener.tap(KeyCode.from_vk(165))
+
+    assert rig.calls == ["toggle"]
+
+
 def test_the_shortcut_tap_and_the_double_escape_are_logged(rig, caplog):
     listener = rig.start()
 

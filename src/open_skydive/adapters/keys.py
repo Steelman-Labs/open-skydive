@@ -32,11 +32,17 @@ def parse_shortcut(shortcut: str) -> Any:
         raise ValueError(
             f"The shortcut {shortcut!r} is not a pynput key name. Use a name such as alt_r."
         )
-    return keyboard.Key[name].value
+    return raw_key(keyboard.Key[name])
 
 
 def raw_key(key: PynputKey) -> Any:
-    return key.value if isinstance(key, keyboard.Key) else key
+    # On Windows a Key holds a KeyCode whose equality also compares the extended-key flags,
+    # so the listener's Key.alt_gr never equals the configured Key.alt_r. Compare the vk.
+    if isinstance(key, keyboard.Key):
+        key = key.value
+    if isinstance(key, keyboard.KeyCode):
+        return key.vk if key.vk is not None else key.char
+    return key
 
 
 class ShortcutTap:
