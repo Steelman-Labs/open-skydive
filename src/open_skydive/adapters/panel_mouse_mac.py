@@ -1,5 +1,6 @@
 import logging
 import threading
+from collections.abc import Callable
 from functools import reduce
 from typing import Any
 
@@ -72,8 +73,8 @@ class MouseTap:
         self,
         own_pid: int,
         board: ShapeBoard,
-        deliver: Any,
-        on_failure: Any,
+        deliver: Callable[[MouseInput, Route], None],
+        on_failure: Callable[[Exception], None],
     ) -> None:
         self.own_pid = own_pid
         self.board = board
