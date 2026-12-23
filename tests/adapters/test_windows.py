@@ -459,6 +459,31 @@ def test_restore_focus_raises_when_the_application_never_reaches_the_front(rig, 
         rig.windows.restore_focus()
 
 
+def test_a_restore_that_reenters_while_waiting_raises_instead_of_pumping_again(rig, monkeypatch):
+    rig.start()
+    rig.workspace.switch_to(OTHER_WINDOW)
+    monkeypatch.setattr(rig.workspace, "activate", lambda window: True)
+    monkeypatch.setattr(windows_module, "FOCUS_WAIT_S", 0.05)
+    monkeypatch.setattr(windows_module, "FOCUS_POLL_S", 0.001)
+    reentered = []
+
+    def process_events():
+        try:
+            rig.windows.restore_focus()
+        except FocusError as error:
+            reentered.append(error)
+
+    monkeypatch.setattr(
+        windows_module, "QCoreApplication", SimpleNamespace(processEvents=process_events)
+    )
+
+    with pytest.raises(FocusError, match="did not reach the front"):
+        rig.windows.restore_focus()
+
+    assert reentered
+    assert all("already being restored" in str(error) for error in reentered)
+
+
 def test_restore_focus_from_another_thread_raises(rig):
     rig.start()
     errors = []

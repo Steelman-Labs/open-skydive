@@ -138,6 +138,7 @@ class Mac:
         self.target: Any = None
         self.listener: Any = None
         self.calls: MainThreadCalls | None = None
+        self.waiting_for_front = False
         self.started = False
         self.closed = False
 
@@ -206,8 +207,17 @@ class Mac:
                     f"The application with pid {application.processIdentifier()} did not "
                     "reach the front, so typing would go to another application."
                 )
-            QCoreApplication.processEvents()
-            time.sleep(FOCUS_POLL_S)
+            if self.waiting_for_front:
+                raise FocusError(
+                    f"Focus is already being restored, so the application with pid "
+                    f"{application.processIdentifier()} is not in front yet."
+                )
+            self.waiting_for_front = True
+            try:
+                QCoreApplication.processEvents()
+                time.sleep(FOCUS_POLL_S)
+            finally:
+                self.waiting_for_front = False
 
     def cursor(self) -> tuple[float, float]:
         if not QThread.isMainThread():

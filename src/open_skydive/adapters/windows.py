@@ -156,6 +156,7 @@ class Windows:
         self.listener: Any = None
         self.calls: MainThreadCalls | None = None
         self.poller: QTimer | None = None
+        self.waiting_for_front = False
         self.started = False
         self.closed = False
 
@@ -234,8 +235,17 @@ class Windows:
                     f"The application with window {window:#x} did not reach the front, "
                     "so typing would go to another application."
                 )
-            QCoreApplication.processEvents()
-            time.sleep(FOCUS_POLL_S)
+            if self.waiting_for_front:
+                raise FocusError(
+                    f"Focus is already being restored, so the application with window "
+                    f"{window:#x} is not in front yet."
+                )
+            self.waiting_for_front = True
+            try:
+                QCoreApplication.processEvents()
+                time.sleep(FOCUS_POLL_S)
+            finally:
+                self.waiting_for_front = False
 
     def cursor(self) -> tuple[float, float]:
         if not QThread.isMainThread():
