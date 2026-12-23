@@ -22,7 +22,9 @@ from open_skydive.adapters.panel_mouse import (
 )
 from open_skydive.adapters.panel_mouse_windows import (
     LLMHF_INJECTED,
+    MONITOR_DEFAULTTONEAREST,
     MSLLHOOKSTRUCT,
+    WAIT_TIMEOUT,
     WM_LBUTTONDOWN,
     WM_LBUTTONUP,
     WM_MOUSEMOVE,
@@ -30,6 +32,7 @@ from open_skydive.adapters.panel_mouse_windows import (
     MouseTap,
     ScreenMapping,
     WindowsPanelMouse,
+    monitor_rect,
     physical_shape,
 )
 from open_skydive.panel.panel import Panel
@@ -207,6 +210,128 @@ def test_a_tap_that_breaks_on_an_event_passes_it_and_reports_once():
     assert len(failures) == 1
 
 
+class FakeProbeUser32:
+    def __init__(self, hook=0x3333):
+        self.hook = hook
+        self.installed = 0
+        self.removed = []
+
+    def MsgWaitForMultipleObjects(self, count, handles, wait_all, timeout_ms, mask):
+        return WAIT_TIMEOUT
+
+    def PeekMessageW(self, message, window, low, high, remove):
+        return 0
+
+    def SetWindowsHookExW(self, window, callback, module, thread_id):
+        self.installed += 1
+        return self.hook
+
+    def UnhookWindowsHookEx(self, hook):
+        self.removed.append(hook)
+        return True
+
+
+def test_a_probe_the_hook_calls_keeps_the_hook_armed(monkeypatch):
+    tap = make_tap()
+    tap.hook = 0xAAAA
+    fake = FakeProbeUser32()
+    monkeypatch.setattr(panel_mouse_windows, "user32", fake)
+
+    def probe():
+        tap.seen_count += 1
+        return True
+
+    monkeypatch.setattr(panel_mouse_windows, "probe_input", probe)
+
+    tap.check_alive(wintypes.MSG())
+
+    assert fake.removed == []
+    assert fake.installed == 0
+    assert tap.hook == 0xAAAA
+
+
+def test_a_probe_the_hook_never_sees_arms_the_hook_again(monkeypatch):
+    tap = make_tap()
+    tap.hook = 0xAAAA
+    fake = FakeProbeUser32(hook=0xBBBB)
+    monkeypatch.setattr(panel_mouse_windows, "user32", fake)
+    monkeypatch.setattr(panel_mouse_windows, "probe_input", lambda: True)
+    monkeypatch.setattr(panel_mouse_windows, "PROBE_WAIT_S", 0.02)
+
+    tap.check_alive(wintypes.MSG())
+
+    assert fake.removed == [0xAAAA]
+    assert fake.installed == 1
+    assert tap.hook == 0xBBBB
+
+
+def test_a_hook_that_cannot_be_armed_again_reports_a_failure(monkeypatch):
+    failures = []
+    tap = make_tap(failures=failures)
+    tap.hook = 0xAAAA
+    fake = FakeProbeUser32(hook=None)
+    monkeypatch.setattr(panel_mouse_windows, "user32", fake)
+    monkeypatch.setattr(panel_mouse_windows, "probe_input", lambda: True)
+    monkeypatch.setattr(panel_mouse_windows, "PROBE_WAIT_S", 0.02)
+
+    tap.check_alive(wintypes.MSG())
+
+    assert fake.removed == [0xAAAA]
+    assert tap.hook is None
+    assert len(failures) == 1
+    assert "refused the mouse hook" in str(failures[0])
+
+
+def test_a_probe_that_cannot_be_sent_keeps_the_hook_armed(monkeypatch):
+    tap = make_tap()
+    tap.hook = 0xAAAA
+    fake = FakeProbeUser32()
+    monkeypatch.setattr(panel_mouse_windows, "user32", fake)
+    monkeypatch.setattr(panel_mouse_windows, "probe_input", lambda: False)
+
+    tap.check_alive(wintypes.MSG())
+
+    assert fake.removed == []
+    assert fake.installed == 0
+    assert tap.hook == 0xAAAA
+
+
+def test_a_stopped_tap_is_not_probed(monkeypatch):
+    tap = make_tap()
+    tap.hook = 0xAAAA
+    tap.stopped = True
+    probes = []
+    monkeypatch.setattr(panel_mouse_windows, "probe_input", lambda: probes.append(True) or True)
+
+    tap.check_alive(wintypes.MSG())
+
+    assert probes == []
+
+
+def test_a_tap_without_a_hook_is_not_probed(monkeypatch):
+    tap = make_tap()
+    probes = []
+    monkeypatch.setattr(panel_mouse_windows, "probe_input", lambda: probes.append(True) or True)
+
+    tap.check_alive(wintypes.MSG())
+
+    assert probes == []
+
+
+def test_probe_coordinates_cover_the_virtual_screen(monkeypatch):
+    class Metrics:
+        def GetSystemMetrics(self, index):
+            return {76: 0, 78: 2560, 77: 500, 79: 1440}[index]
+
+    monkeypatch.setattr(panel_mouse_windows, "user32", Metrics())
+
+    assert panel_mouse_windows.probe_axis(0, 76, 78) == 0
+    assert panel_mouse_windows.probe_axis(2559, 76, 78) == 65535
+    assert panel_mouse_windows.probe_axis(1279, 76, 78) == round(1279 * 65535 / 2559)
+    assert panel_mouse_windows.probe_axis(500, 77, 79) == 0
+    assert panel_mouse_windows.probe_axis(1939, 77, 79) == 65535
+
+
 class FakeScreen:
     def __init__(self, name, rect, scale):
         self._name = name
@@ -223,38 +348,76 @@ class FakeScreen:
         return self._scale
 
 
-def test_the_screen_mapping_converts_between_logical_and_physical_points(monkeypatch):
-    monkeypatch.setattr(
-        panel_mouse_windows, "native_rects", lambda: {"FAKE": (100, 50, 1920, 1080)}
-    )
-    mapping = ScreenMapping(FakeScreen("FAKE", QRect(100, 50, 1280, 720), 1.5))
+def test_the_screen_mapping_converts_between_logical_and_physical_points():
+    screen = FakeScreen("FAKE", QRect(100, 50, 1280, 720), 1.5)
+    mapping = ScreenMapping(screen, (100, 50, 1920, 1080))
 
     assert mapping.to_physical(QPointF(110, 70)) == QPointF(115, 80)
     assert mapping.to_logical(115, 80) == QPointF(110, 70)
     assert mapping.to_physical_rect(QRectF(100, 50, 100, 50)) == QRectF(100, 50, 150, 75)
 
 
-def test_a_second_screen_is_matched_by_its_native_origin(monkeypatch):
-    monkeypatch.setattr(
-        panel_mouse_windows,
-        "native_rects",
-        lambda: {
-            "\\\\.\\DISPLAY1": (0, 0, 2560, 1440),
-            "\\\\.\\DISPLAY2": (2560, 0, 1920, 1080),
-        },
-    )
-    mapping = ScreenMapping(FakeScreen("SECOND", QRect(2560, 0, 1280, 720), 1.5))
+def test_a_second_screen_keeps_its_own_origin_and_scale():
+    screen = FakeScreen("SECOND", QRect(2560, 0, 1280, 720), 1.5)
+    mapping = ScreenMapping(screen, (2560, 0, 1920, 1080))
 
     assert mapping.to_logical(2560 + 15, 30) == QPointF(2570, 20)
     assert mapping.to_physical(QPointF(2570, 20)) == QPointF(2575, 30)
 
 
-def test_a_screen_that_windows_does_not_list_maps_to_itself(monkeypatch):
-    monkeypatch.setattr(panel_mouse_windows, "native_rects", lambda: {})
+def test_a_screen_whose_logical_origin_differs_from_its_native_origin_keeps_its_offset():
+    screen = FakeScreen("SECOND", QRect(1707, 0, 1280, 720), 1.5)
+    mapping = ScreenMapping(screen, (2560, 0, 1920, 1080))
+
+    assert mapping.to_physical(QPointF(1717, 20)) == QPointF(2575, 30)
+    assert mapping.to_logical(2575, 30) == QPointF(1717, 20)
+
+
+def test_a_screen_that_windows_does_not_list_maps_to_itself():
     mapping = ScreenMapping(FakeScreen("OTHER", QRect(0, 0, 800, 600), 2.0))
 
     assert mapping.to_physical(QPointF(10, 20)) == QPointF(10, 20)
     assert mapping.to_logical(10, 20) == QPointF(10, 20)
+
+
+class FakeWindowHandle:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def winId(self):
+        return self.handle
+
+
+class FakeMonitorUser32:
+    def __init__(self, handle=0x2222):
+        self.handle = handle
+        self.asked = []
+        self.bounds = wintypes.RECT(0, 0, 0, 0)
+
+    def MonitorFromWindow(self, window, flag):
+        self.asked.append((window, flag))
+        return self.handle
+
+    def GetMonitorInfoW(self, handle, pointer):
+        pointer._obj.rcMonitor = self.bounds
+        return True
+
+
+def test_the_monitor_rect_comes_from_the_monitor_of_the_panel_window(monkeypatch):
+    fake = FakeMonitorUser32()
+    fake.bounds = wintypes.RECT(2560, 0, 4480, 1080)
+    monkeypatch.setattr(panel_mouse_windows, "user32", fake)
+
+    rect = monitor_rect(FakeWindowHandle(0x1234))
+
+    assert fake.asked == [(0x1234, MONITOR_DEFAULTTONEAREST)]
+    assert rect == (2560, 0, 1920, 1080)
+
+
+def test_a_window_on_no_monitor_has_no_monitor_rect(monkeypatch):
+    monkeypatch.setattr(panel_mouse_windows, "user32", FakeMonitorUser32(handle=None))
+
+    assert monitor_rect(FakeWindowHandle(0x1234)) is None
 
 
 def test_a_hidden_panel_has_no_physical_shape():

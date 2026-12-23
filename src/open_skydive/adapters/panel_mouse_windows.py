@@ -7,7 +7,7 @@ from ctypes import wintypes
 from dataclasses import replace
 from typing import Any
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QScreen
 from PySide6.QtQuick import QQuickWindow
 
@@ -35,6 +35,10 @@ WH_MOUSE_LL = 14
 HC_ACTION = 0
 WM_QUIT = 0x0012
 PM_NOREMOVE = 0x0000
+PM_REMOVE = 0x0001
+QS_ALLINPUT = 0x04FF
+WAIT_TIMEOUT = 0x0102
+WAIT_FAILED = 0xFFFFFFFF
 WM_MOUSEMOVE = 0x0200
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
@@ -51,13 +55,21 @@ VK_LWIN = 0x5B
 VK_RWIN = 0x5C
 SM_CXDOUBLECLK = 36
 SM_CYDOUBLECLK = 37
-MONITORINFOF_PRIMARY = 0x1
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+MONITOR_DEFAULTTONEAREST = 2
+INPUT_MOUSE = 0
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+MAX_COORDINATE = 65535
+PROBE_EVERY_S = 2.0
+PROBE_WAIT_S = 0.25
 
 LRESULT = ctypes.c_ssize_t
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-MONITORENUMPROC = ctypes.WINFUNCTYPE(
-    wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
-)
 
 
 class MSLLHOOKSTRUCT(ctypes.Structure):
@@ -68,6 +80,24 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
         ("time", wintypes.DWORD),
         ("dwExtraInfo", ctypes.c_size_t),
     )
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = (
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    )
+
+
+class INPUT(ctypes.Structure):
+    class _Input(ctypes.Union):
+        _fields_ = (("mi", MOUSEINPUT),)
+
+    _fields_ = (("type", wintypes.DWORD), ("input", _Input))
 
 
 class MONITORINFOEXW(ctypes.Structure):
@@ -98,14 +128,6 @@ declare(
 )
 declare(user32.UnhookWindowsHookEx, wintypes.BOOL, wintypes.HHOOK)
 declare(
-    user32.GetMessageW,
-    wintypes.BOOL,
-    ctypes.POINTER(wintypes.MSG),
-    wintypes.HWND,
-    wintypes.UINT,
-    wintypes.UINT,
-)
-declare(
     user32.PeekMessageW,
     wintypes.BOOL,
     ctypes.POINTER(wintypes.MSG),
@@ -113,6 +135,15 @@ declare(
     wintypes.UINT,
     wintypes.UINT,
     wintypes.UINT,
+)
+declare(
+    user32.MsgWaitForMultipleObjects,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    ctypes.POINTER(wintypes.HANDLE),
+    wintypes.BOOL,
+    wintypes.DWORD,
+    wintypes.DWORD,
 )
 declare(
     user32.PostThreadMessageW,
@@ -123,16 +154,12 @@ declare(
     wintypes.LPARAM,
 )
 declare(user32.GetKeyState, ctypes.c_short, ctypes.c_int)
+declare(user32.GetCursorPos, wintypes.BOOL, ctypes.POINTER(wintypes.POINT))
+declare(user32.SetCursorPos, wintypes.BOOL, ctypes.c_int, ctypes.c_int)
+declare(user32.SendInput, wintypes.UINT, wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 declare(user32.GetDoubleClickTime, wintypes.UINT)
 declare(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
-declare(
-    user32.EnumDisplayMonitors,
-    wintypes.BOOL,
-    wintypes.HDC,
-    ctypes.POINTER(wintypes.RECT),
-    MONITORENUMPROC,
-    wintypes.LPARAM,
-)
+declare(user32.MonitorFromWindow, wintypes.HMONITOR, wintypes.HWND, wintypes.DWORD)
 declare(user32.GetMonitorInfoW, wintypes.BOOL, wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW))
 declare(kernel32.GetModuleHandleW, wintypes.HMODULE, wintypes.LPCWSTR)
 declare(kernel32.GetCurrentThreadId, wintypes.DWORD)
@@ -147,52 +174,32 @@ BUTTON_EVENTS = {
 }
 
 
-def native_rects() -> dict[str, tuple[int, int, int, int]]:
-    found: dict[str, tuple[int, int, int, int]] = {}
-
-    def collect(handle: Any, _dc: Any, _rect: Any, _data: Any) -> bool:
-        info = MONITORINFOEXW()
-        info.cbSize = ctypes.sizeof(MONITORINFOEXW)
-        if user32.GetMonitorInfoW(handle, ctypes.byref(info)):
-            bounds = info.rcMonitor
-            found[info.szDevice] = (
-                bounds.left,
-                bounds.top,
-                bounds.right - bounds.left,
-                bounds.bottom - bounds.top,
-            )
-        return True
-
-    user32.EnumDisplayMonitors(None, None, MONITORENUMPROC(collect), 0)
-    return found
-
-
-def native_origin(logical: QRect, scale: float) -> QPointF | None:
-    rects = native_rects().values()
-    for left, top, _width, _height in rects:
-        if (left, top) == (logical.x(), logical.y()):
-            return QPointF(left, top)
-    for left, top, width, height in rects:
-        if (round(width / scale), round(height / scale)) == (logical.width(), logical.height()):
-            return QPointF(left, top)
-    return None
+def monitor_rect(window: QQuickWindow) -> tuple[int, int, int, int] | None:
+    handle = user32.MonitorFromWindow(int(window.winId()), MONITOR_DEFAULTTONEAREST)
+    if not handle:
+        return None
+    info = MONITORINFOEXW()
+    info.cbSize = ctypes.sizeof(MONITORINFOEXW)
+    if not user32.GetMonitorInfoW(handle, ctypes.byref(info)):
+        return None
+    bounds = info.rcMonitor
+    return bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top
 
 
 class ScreenMapping:
-    def __init__(self, screen: QScreen) -> None:
-        logical = screen.geometry()
+    def __init__(self, screen: QScreen, native: tuple[int, int, int, int] | None = None) -> None:
+        self.logical = screen.geometry().topLeft()
         self.scale = screen.devicePixelRatio()
-        origin = native_origin(logical, self.scale)
-        if origin is None:
-            self.origin = QPointF(logical.topLeft())
+        if native is None:
+            self.origin = QPointF(self.logical)
             self.scale = 1.0
         else:
-            self.origin = origin
+            self.origin = QPointF(native[0], native[1])
 
     def to_physical(self, point: QPointF) -> QPointF:
         return QPointF(
-            self.origin.x() + (point.x() - self.origin.x()) * self.scale,
-            self.origin.y() + (point.y() - self.origin.y()) * self.scale,
+            self.origin.x() + (point.x() - self.logical.x()) * self.scale,
+            self.origin.y() + (point.y() - self.logical.y()) * self.scale,
         )
 
     def to_physical_rect(self, rect: QRectF) -> QRectF:
@@ -200,19 +207,51 @@ class ScreenMapping:
 
     def to_logical(self, x: float, y: float) -> QPointF:
         return QPointF(
-            self.origin.x() + (x - self.origin.x()) / self.scale,
-            self.origin.y() + (y - self.origin.y()) / self.scale,
+            self.logical.x() + (x - self.origin.x()) / self.scale,
+            self.logical.y() + (y - self.origin.y()) / self.scale,
         )
+
+
+def screen_mapping(window: QQuickWindow) -> ScreenMapping:
+    return ScreenMapping(window.screen(), monitor_rect(window))
 
 
 def physical_shape(shape: PanelShape, window: QQuickWindow) -> PanelShape:
     if shape.window is None:
         return HIDDEN_PANEL
-    mapping = ScreenMapping(window.screen())
+    mapping = screen_mapping(window)
     return PanelShape(
         mapping.to_physical_rect(shape.window),
         tuple(mapping.to_physical_rect(area) for area in shape.clickable),
     )
+
+
+def probe_axis(value: int, origin_index: int, span_index: int) -> int:
+    origin = user32.GetSystemMetrics(origin_index)
+    span = max(user32.GetSystemMetrics(span_index) - 1, 1)
+    return round((value - origin) * MAX_COORDINATE / span)
+
+
+def probe_input() -> bool:
+    position = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(position)):
+        return False
+    event = INPUT()
+    event.type = INPUT_MOUSE
+    event.input.mi = MOUSEINPUT(
+        probe_axis(position.x, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+        probe_axis(position.y, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN),
+        0,
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        0,
+        0,
+    )
+    if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
+        return False
+    moved = wintypes.POINT()
+    if user32.GetCursorPos(ctypes.byref(moved)) and (moved.x, moved.y) != (position.x, position.y):
+        user32.SetCursorPos(position.x, position.y)
+    return True
 
 
 class WindowsPanelMouse(PanelMouse):
@@ -220,7 +259,7 @@ class WindowsPanelMouse(PanelMouse):
         self.board.publish(physical_shape(read_panel_shape(self.window), self.window))
 
     def hand_over(self, mouse: MouseInput, route: Route) -> None:
-        mapping = ScreenMapping(self.window.screen())
+        mapping = screen_mapping(self.window)
         point = mapping.to_logical(mouse.x, mouse.y)
         super().hand_over(replace(mouse, x=point.x(), y=point.y()), route)
 
@@ -246,6 +285,7 @@ class MouseTap:
         self.failed = False
         self.held: set[MouseButton] = set()
         self.last_down: tuple[MouseButton, float, int, int] | None = None
+        self.seen_count = 0
         self.callback = HOOKPROC(self.seen)
         self.thread = threading.Thread(target=self.run, name="panel-mouse", daemon=True)
 
@@ -259,34 +299,88 @@ class MouseTap:
     def run(self) -> None:
         message = wintypes.MSG()
         user32.PeekMessageW(ctypes.byref(message), None, 0, 0, PM_NOREMOVE)
-        hook = user32.SetWindowsHookExW(
-            WH_MOUSE_LL, self.callback, kernel32.GetModuleHandleW(None), 0
-        )
         with self.lock:
             self.thread_id = kernel32.GetCurrentThreadId()
-            self.hook = hook or None
+        armed = self.arm()
         self.ready.set()
-        if not hook:
+        if not armed:
             return
         try:
             self.pump(message)
         except Exception as error:  # noqa: BLE001
             self.fail(error)
         finally:
-            user32.UnhookWindowsHookEx(hook)
+            with self.lock:
+                hook, self.hook = self.hook, None
+            if hook:
+                user32.UnhookWindowsHookEx(hook)
+
+    def arm(self) -> bool:
+        hook = user32.SetWindowsHookExW(
+            WH_MOUSE_LL, self.callback, kernel32.GetModuleHandleW(None), 0
+        )
+        with self.lock:
+            self.hook = hook or None
+        return bool(hook)
 
     def pump(self, message: wintypes.MSG) -> None:
         while True:
             with self.lock:
                 if self.stopped:
                     return
-            result = user32.GetMessageW(ctypes.byref(message), None, 0, 0)
-            if result == -1:
-                raise ctypes.WinError(ctypes.get_last_error())
-            if result == 0:
+            due = time.monotonic() + PROBE_EVERY_S
+            while True:
+                timeout_ms = max(0, round((due - time.monotonic()) * 1000))
+                result = user32.MsgWaitForMultipleObjects(0, None, False, timeout_ms, QS_ALLINPUT)
+                if result == WAIT_FAILED:
+                    raise ctypes.WinError(ctypes.get_last_error())
+                if not self.drain(message):
+                    return
+                if time.monotonic() >= due:
+                    break
+            self.check_alive(message)
+
+    def drain(self, message: wintypes.MSG) -> bool:
+        while user32.PeekMessageW(ctypes.byref(message), None, 0, 0, PM_REMOVE):
+            if message.message == WM_QUIT:
+                return False
+        return True
+
+    def check_alive(self, message: wintypes.MSG) -> None:
+        with self.lock:
+            if self.stopped or self.hook is None:
                 return
+            before = self.seen_count
+        if not probe_input():
+            return
+        deadline = time.monotonic() + PROBE_WAIT_S
+        while time.monotonic() < deadline:
+            wait_ms = max(1, round((deadline - time.monotonic()) * 1000))
+            result = user32.MsgWaitForMultipleObjects(0, None, False, wait_ms, QS_ALLINPUT)
+            if result == WAIT_FAILED:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if not self.drain(message):
+                return
+            if self.seen_count != before:
+                return
+        self.rearm()
+
+    def rearm(self) -> None:
+        with self.lock:
+            old, self.hook = self.hook, None
+            stopped = self.stopped
+        if old:
+            user32.UnhookWindowsHookEx(old)
+        if stopped:
+            return
+        logger.warning("Windows stopped calling the panel mouse hook, so it is armed again")
+        if not self.arm():
+            self.fail(
+                RuntimeError("Windows refused the mouse hook that gives the panel your clicks.")
+            )
 
     def seen(self, code: int, kind: int, data: int) -> int:
+        self.seen_count += 1
         if code == HC_ACTION:
             try:
                 mouse = self.read(kind, data)
