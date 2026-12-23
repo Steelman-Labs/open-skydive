@@ -46,6 +46,14 @@ uv run python -m open_skydive.signing
 uv run python -m open_skydive.bundle
 ```
 
+## Windows app
+
+To open OpenSkydive from the Start menu, build a shortcut into your Start Menu Programs folder:
+```bash
+uv run python -m open_skydive.bundle
+```
+The shortcut runs a launcher kept in an `OpenSkydive` folder beside it. The launcher starts the app from this checkout and its virtual environment without a console window, and appends what it prints to `%LOCALAPPDATA%\OpenSkydive\OpenSkydive.log`. Pass `--target-dir` to put the shortcut somewhere else.
+
 ## Requirements
 
 - A Mac with Apple silicon, or a Windows 10/11 x64 PC.

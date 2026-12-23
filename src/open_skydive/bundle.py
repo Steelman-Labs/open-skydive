@@ -2,6 +2,7 @@ import json
 import plistlib
 import shutil
 import subprocess
+import sys
 import sysconfig
 import tempfile
 from importlib.metadata import version
@@ -11,8 +12,11 @@ import click
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
-from open_skydive.adapters.mac import MICROPHONE_REASON
+from open_skydive import bundle_windows
 from open_skydive.signing import IDENTITY_NAME, require_identity, sign
+
+if sys.platform != "win32":
+    from open_skydive.adapters.mac import MICROPHONE_REASON
 
 APP_NAME = "OpenSkydive"
 BUNDLE_IDENTIFIER = "com.steelmanlabs.openskydive"
@@ -80,15 +84,26 @@ LSREGISTER = Path(
 )
 
 
+def default_target_dir() -> Path:
+    if sys.platform == "win32":
+        return bundle_windows.start_menu_programs()
+    return Path("~/Applications")
+
+
 @click.command()
 @click.option(
     "--target-dir",
     type=click.Path(file_okay=False, path_type=Path),
-    default=Path("~/Applications"),
-    show_default=True,
-    help="Folder that receives OpenSkydive.app.",
+    default=default_target_dir,
+    help=(
+        "Folder that receives the app. Defaults to ~/Applications on Mac and the "
+        "Start Menu Programs folder on Windows."
+    ),
 )
 def main(target_dir: Path) -> None:
+    if sys.platform == "win32":
+        click.echo(bundle_windows.build_bundle(target_dir.expanduser()))
+        return
     require_identity()
     bundle = build_bundle(target_dir.expanduser(), IDENTITY_NAME)
     register_bundle(bundle)

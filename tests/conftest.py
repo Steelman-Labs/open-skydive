@@ -17,6 +17,7 @@ else:
     collect_ignore = [
         "adapters/test_windows.py",
         "adapters/test_panel_mouse_windows.py",
+        "test_bundle_windows.py",
     ]
 
 
