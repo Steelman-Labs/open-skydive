@@ -1,3 +1,4 @@
+import sys
 from dataclasses import dataclass
 from importlib import import_module
 from typing import TYPE_CHECKING, Literal
@@ -14,11 +15,19 @@ class Backend:
     extra: str | None
 
 
-BACKENDS: dict[SpeechBackend, Backend] = {
-    "parakeet": Backend("open_skydive.voice.backends.parakeet", None),
-    "gigaam": Backend("open_skydive.voice.backends.gigaam", "gigaam"),
-    "whisper": Backend("open_skydive.voice.backends.whisper", "whisper"),
-}
+BACKENDS: dict[SpeechBackend, Backend] = (
+    {
+        "parakeet": Backend("open_skydive.voice.backends.parakeet_onnx", None),
+        "gigaam": Backend("open_skydive.voice.backends.gigaam", "gigaam"),
+        "whisper": Backend("open_skydive.voice.backends.whisper_faster", "whisper"),
+    }
+    if sys.platform == "win32"
+    else {
+        "parakeet": Backend("open_skydive.voice.backends.parakeet", None),
+        "gigaam": Backend("open_skydive.voice.backends.gigaam", "gigaam"),
+        "whisper": Backend("open_skydive.voice.backends.whisper", "whisper"),
+    }
+)
 
 
 class BackendUnavailable(Exception):

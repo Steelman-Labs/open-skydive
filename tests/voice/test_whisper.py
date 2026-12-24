@@ -26,6 +26,8 @@ def segments(*words):
 def whisper(monkeypatch):
     whisper = Mock()
     holder = Mock()
+    monkeypatch.setitem(sys.modules, "mlx", Mock())
+    monkeypatch.setitem(sys.modules, "mlx.core", Mock())
     monkeypatch.setitem(sys.modules, "mlx_whisper", whisper)
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", SimpleNamespace(ModelHolder=holder))
     sys.modules.pop(MODULE, None)
@@ -91,8 +93,9 @@ def test_an_inference_failure_becomes_a_transcription_error(whisper):
 
 
 def test_a_missing_library_names_the_install_command(monkeypatch):
-    monkeypatch.setitem(sys.modules, "mlx_whisper", None)
+    missing = "faster_whisper" if sys.platform == "win32" else "mlx_whisper"
+    monkeypatch.setitem(sys.modules, missing, None)
     sys.modules.pop(MODULE, None)
 
-    with pytest.raises(BackendUnavailable, match="needs mlx_whisper. Run: uv sync --extra whisper"):
+    with pytest.raises(BackendUnavailable, match=f"needs {missing}. Run: uv sync --extra whisper"):
         load_backend("whisper", MODEL)

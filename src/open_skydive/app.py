@@ -15,11 +15,12 @@ from dexter_client import PermissionMissing
 from PySide6.QtCore import Property, QCoreApplication, QObject, QSettings, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
-from open_skydive.adapters.mac import (
+from open_skydive.adapters.host import (
     FocusError,
+    Host,
     InputMonitoringMissing,
-    Mac,
     name_process,
+    open_text_file,
 )
 from open_skydive.agent.conversation import Conversation, Instruction
 from open_skydive.agent.event import PointerNotices, TaskEvent
@@ -117,7 +118,7 @@ class App(QObject):
         self,
         settings: Settings,
         panel: Panel,
-        mac: Mac,
+        mac: Host,
         microphone: Microphone,
         transcriber: Transcriber,
         make_task: Callable[[TaskRecord], Task],
@@ -203,10 +204,12 @@ class App(QObject):
             f"Model {self._settings.openai_model} at {self._settings.openai_base_url}. "
             "Instructions and screenshots go to that endpoint. "
             "Early planning while you speak adds requests to it. "
-            "Audio stays on this Mac. " + dexter_line(self._settings.dexter_server_url)
+            "Audio stays on this computer. " + dexter_line(self._settings.dexter_server_url)
         )
         self._mac.place(self._panel.input_window, self._panel.notices_window)
         self._panel.show()
+        for window in (self._panel.input_window, self._panel.notices_window, self._caption.window):
+            self._mac.hide_from_capture(window)
         self._tray.show()
         threading.Thread(target=self._run_dexter_check, name="dexter-check", daemon=True).start()
         try:
@@ -263,9 +266,11 @@ class App(QObject):
     def _open_settings_file(self) -> None:
         path = Path(str(Settings.model_config["env_file"])).resolve()
         try:
-            subprocess.run(["open", "-t", str(path)], check=True, capture_output=True, text=True)
+            open_text_file(path)
         except subprocess.CalledProcessError as error:
             self._panel.notify(f"The settings file did not open: {error.stderr.strip()}")
+        except OSError as error:
+            self._panel.notify(f"The settings file did not open: {error}")
 
     @property
     def conversation(self) -> Conversation:
@@ -380,7 +385,7 @@ class App(QObject):
         self._tray.close()
 
     def _runs_unfinished(self, run: Run | None) -> bool:
-        ending = {run, *self._stopping} - {None}
+        ending = {ended for ended in (run, *self._stopping) if ended is not None}
         pending = [ended.future for ended in ending if ended.future is not None]
         _, not_done = wait(pending, timeout=SHUTDOWN_WAIT_S)
         return bool(not_done)
@@ -800,7 +805,7 @@ def main() -> None:
 
     name_process(APP_NAME)
     qt = QApplication(sys.argv)
-    mac = Mac()
+    mac = Host()
     address = settings.dexter_address
     prompt = load_prompt()
     schema = reply_schema()

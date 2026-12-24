@@ -1,11 +1,11 @@
 # OpenSkydive
 
-Voice control for your Mac, no $200 subscription required.
+Voice control for your Mac or PC, no $200 subscription required.
 
 An open-source alternative to OpenAI Skydive. Bring your own model.
 
-Tap the right Option key to make OpenSkydive start listening:
-1. A local speech model turns your speech into text on your Mac.
+Tap the right Option key (right Alt on Windows) to make OpenSkydive start listening:
+1. A local speech model turns your speech into text on your computer.
 2. An LLM-powered agent turns your words into a plan. You can use any OpenAI-compatible Responses API endpoint.
 3. [Dexter-1 0.8B](https://github.com/Steelman-Labs/dexter) VLA executes the mouse actions.
 
@@ -36,6 +36,8 @@ Fill in `.env`, then start the app:
 uv run open-skydive
 ```
 
+On Windows, `copy .env.example .env` replaces the `cp` line. The rest is the same. You can also double-click `open-skydive.cmd` in the checkout folder to start the app; it keeps the window open when startup fails so the message stays readable.
+
 ## Mac app
 
 To open OpenSkydive from Spotlight or the Dock, build it into `~/Applications`:
@@ -44,12 +46,22 @@ uv run python -m open_skydive.signing
 uv run python -m open_skydive.bundle
 ```
 
+## Windows app
+
+To open OpenSkydive from the Start menu, build a shortcut into your Start Menu Programs folder:
+```bash
+uv run python -m open_skydive.bundle
+```
+The shortcut runs a launcher kept in an `OpenSkydive` folder beside it. The launcher starts the app from this checkout and its virtual environment without a console window, and appends what it prints to `%LOCALAPPDATA%\OpenSkydive\OpenSkydive.log`. Pass `--target-dir` to put the shortcut somewhere else.
+
 ## Requirements
 
-- A Mac with Apple silicon. The default speech model runs on the Mac with MLX.
+- A Mac with Apple silicon, or a Windows 10/11 x64 PC.
 - [uv](https://docs.astral.sh/uv/). It installs Python 3.13 for you.
 - Optional: a Dexter-1 server. Without one, the agent clicks by pixel.
 - An OpenAI-compatible Responses API endpoint with a model that accepts screenshots.
+
+On Windows, no system permissions are needed. The panel, notices and caption stay out of Dexter's screen capture through `SetWindowDisplayAffinity`, and the panel takes your own clicks through a low-level mouse hook. Dexter's Windows adapter uses Windows Graphics Capture.
 
 ## Running the Dexter server
 
@@ -88,7 +100,7 @@ Set `DEXTER_SERVER_URL` to `ws://127.0.0.1:8765/ws` to use this server. The MLX 
 
 ### Speech backends
 
-`SPEECH_BACKEND` picks one of three presets, and `SPEECH_MODEL` picks any checkpoint that preset can load. Speech recognition runs on your Mac. The first launch downloads the checkpoint, so allow time for it before speaking.
+`SPEECH_BACKEND` picks one of three presets, and `SPEECH_MODEL` picks any checkpoint that preset can load. Speech recognition runs on your computer. The first launch downloads the checkpoint, so allow time for it before speaking.
 
 | `SPEECH_BACKEND` | Install | Example `SPEECH_MODEL` | Hears |
 | --- | --- | --- | --- |
@@ -98,9 +110,11 @@ Set `DEXTER_SERVER_URL` to `ws://127.0.0.1:8765/ws` to use this server. The MLX 
 | `gigaam` | `uv sync --extra gigaam` | `multilingual_v2_rnnt` | 21 languages, strongest on CIS languages |
 | `whisper` | `uv sync --extra whisper` | `mlx-community/whisper-large-v3-turbo` | About 99 languages |
 
-Parakeet and Whisper run on the GPU with MLX. They decode the whole utterance again on each microphone snapshot and confirm the words that two decodes agree on. Parakeet takes any Parakeet MLX checkpoint from Hugging Face, and Whisper takes any Whisper MLX checkpoint.
+On a Mac, Parakeet and Whisper run on the GPU with MLX. They decode the whole utterance again on each microphone snapshot and confirm the words that two decodes agree on. Parakeet takes any Parakeet MLX checkpoint from Hugging Face, and Whisper takes any Whisper MLX checkpoint.
 
-GigaAM uses the [official GigaAM SDK](https://github.com/salute-developers/GigaAM) and PyTorch on the CPU. It streams each utterance with 640 ms of future context. Shorter contexts dropped the app name in a Russian command with a pause before "GitHub Desktop". `SPEECH_MODEL` takes a GigaAM SDK model name. The model must support streaming and have the punctuated `e2e` head. The app checks both at startup. Checkpoints go to `~/.cache/gigaam`, and `v4_rnnt` is about 486 MB.
+On Windows, Parakeet runs on ONNX Runtime through [onnx-asr](https://github.com/istupakov/onnx-asr), and Whisper runs through faster-whisper. The same `SPEECH_MODEL` names work: the MLX Parakeet and Whisper checkpoint names map to their ONNX and CTranslate2 exports, and any ONNX or faster-whisper model name or local path also works. The default Parakeet model downloads its quantized int8 export.
+
+GigaAM uses the [official GigaAM SDK](https://github.com/salute-developers/GigaAM) and PyTorch on the CPU on both macOS and Windows. It streams each utterance with 640 ms of future context. Shorter contexts dropped the app name in a Russian command with a pause before "GitHub Desktop". `SPEECH_MODEL` takes a GigaAM SDK model name. The model must support streaming and have the punctuated `e2e` head. The app checks both at startup. Checkpoints go to `~/.cache/gigaam`, and `v4_rnnt` is about 486 MB.
 
 The app sends a sentence to the agent early when it ends with punctuation and does not end on an unfinished phrase. That check knows only English and Russian words. In other languages, more sentences reach the agent when you pause.
 
