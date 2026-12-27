@@ -21,7 +21,8 @@ def load(model: str) -> StartUtterance:
         weights = gigaam.load_model(model, device="cpu", fp16_encoder=False)
     except Exception as error:
         raise TranscriptionError(f"Cannot load the GigaAM checkpoint {model}: {error}") from error
-    if not hasattr(weights, "heads") or HEAD not in weights.heads:
+    heads: Any = getattr(weights, "heads", None)
+    if not heads or HEAD not in heads:
         raise TranscriptionError(f"The GigaAM model {model} has no {HEAD} head with punctuation")
     _start_stream(weights)
     return lambda utterance_id: GigaAMUtterance(utterance_id, _start_stream(weights))

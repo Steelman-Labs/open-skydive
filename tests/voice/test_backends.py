@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace
 from typing import get_args
 
@@ -55,3 +56,10 @@ def test_a_missing_library_of_the_base_backend_stays_a_plain_import_error(monkey
 
 def test_only_the_base_backend_installs_without_an_extra():
     assert {name for name, backend in BACKENDS.items() if backend.extra is None} == {"parakeet"}
+
+
+def test_windows_uses_the_onnx_speech_backends():
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+    assert BACKENDS["parakeet"].module == "open_skydive.voice.backends.parakeet_onnx"
+    assert BACKENDS["whisper"].module == "open_skydive.voice.backends.whisper_faster"

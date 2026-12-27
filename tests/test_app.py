@@ -23,7 +23,7 @@ from vla_client.session import PointerHow
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import open_skydive.app as app_module
-from open_skydive.adapters.mac import InputMonitoringMissing
+from open_skydive.adapters.host import InputMonitoringMissing
 from open_skydive.agent.conversation import Conversation
 from open_skydive.agent.model import Model, Verdict
 from open_skydive.agent.reply import load_prompt, reply_schema
@@ -76,6 +76,7 @@ class Clock:
 
 class FakeCaption:
     def __init__(self):
+        self.window = object()
         self.shown = []
         self.clears = 0
         self.closed = 0
@@ -256,6 +257,7 @@ class FakeMac:
         self.cursor_at = (10.0, 20.0)
         self.missing = []
         self.permission_requests = 0
+        self.hidden = []
 
     def request_permissions(self):
         self.permission_requests += 1
@@ -273,6 +275,9 @@ class FakeMac:
 
     def place(self, panel, notices):
         self.panel.calls.append("mac.place")
+
+    def hide_from_capture(self, window):
+        self.hidden.append(window)
 
     def restore_focus(self):
         self.focus_restores += 1
@@ -465,8 +470,13 @@ def test_start_shows_the_model_and_where_data_goes_before_any_task(rig):
     assert kind == "set_model"
     assert "demo-model" in text
     assert "https://models.example.com/v1" in text
-    assert "Audio stays on this Mac" in text
+    assert "Audio stays on this computer" in text
     assert rig.panel.calls[1:] == ["mac.place", "show", "mac.start"]
+    assert rig.mac.hidden == [
+        rig.panel.input_window,
+        rig.panel.notices_window,
+        rig.caption.window,
+    ]
     assert rig.mac.guarded_panel is rig.panel.input_window
     rig.mac.panel_mouse_failed("The panel stopped taking your clicks: tap gone")
     assert rig.panel.notices[-1] == "The panel stopped taking your clicks: tap gone"
@@ -664,21 +674,19 @@ def test_the_tray_quit_item_quits(rig):
 
 
 def test_the_tray_settings_item_opens_the_env_file_in_the_default_text_editor(rig, monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        app_module.subprocess, "run", lambda command, **kwargs: calls.append(command)
-    )
+    opened = []
+    monkeypatch.setattr(app_module, "open_text_file", opened.append)
 
     rig.tray.settings_requested.emit()
 
-    assert calls == [["open", "-t", str(Path(".env").resolve())]]
+    assert opened == [Path(".env").resolve()]
 
 
 def test_a_settings_file_that_does_not_open_shows_a_notice(rig, monkeypatch):
-    def refuse(command, **kwargs):
-        raise subprocess.CalledProcessError(1, command, stderr="The file does not exist.\n")
+    def refuse(path):
+        raise subprocess.CalledProcessError(1, ["open"], stderr="The file does not exist.\n")
 
-    monkeypatch.setattr(app_module.subprocess, "run", refuse)
+    monkeypatch.setattr(app_module, "open_text_file", refuse)
 
     rig.tray.settings_requested.emit()
 

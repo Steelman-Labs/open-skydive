@@ -1,6 +1,7 @@
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 from dexter_adapter_mac import MacAdapter
@@ -646,6 +647,31 @@ def test_restore_focus_raises_when_the_application_never_reaches_the_front(rig, 
 
     with pytest.raises(FocusError, match="did not reach the front"):
         rig.mac.restore_focus()
+
+
+def test_a_restore_that_reenters_while_waiting_raises_instead_of_pumping_again(rig, monkeypatch):
+    rig.start()
+    rig.workspace.front = FakeApplication(TARGET_PID + 1)
+    monkeypatch.setattr(rig.workspace, "activate", lambda application: True)
+    monkeypatch.setattr(mac_module, "FOCUS_WAIT_S", 0.05)
+    monkeypatch.setattr(mac_module, "FOCUS_POLL_S", 0.001)
+    reentered = []
+
+    def process_events():
+        try:
+            rig.mac.restore_focus()
+        except FocusError as error:
+            reentered.append(error)
+
+    monkeypatch.setattr(
+        mac_module, "QCoreApplication", SimpleNamespace(processEvents=process_events)
+    )
+
+    with pytest.raises(FocusError, match="did not reach the front"):
+        rig.mac.restore_focus()
+
+    assert reentered
+    assert all("already being restored" in str(error) for error in reentered)
 
 
 def test_missing_input_monitoring_is_requested_once_and_raises(qapp):

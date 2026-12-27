@@ -9,6 +9,18 @@ import pytest
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 PRIVATE_PACKAGES = ["steel_agent", "steel_vla_client", "steel_vla_protocol", "agent_protocol"]
+MACOS = sys.platform == "darwin"
+
+if MACOS:
+    ADAPTER_PACKAGE = ("dexter_adapter_mac", "dexter/src/adapters/mac")
+    ADAPTER_CLASS = "MacAdapter"
+    SHARED_SPEECH_MODULES = ["parakeet_mlx", "mlx.core"]
+    DEXTER_PUBLIC_PACKAGES = ("dexter_client", "dexter_adapter_mac")
+else:
+    ADAPTER_PACKAGE = ("dexter_adapter_windows", "dexter/src/adapters/windows")
+    ADAPTER_CLASS = "WindowsAdapter"
+    SHARED_SPEECH_MODULES = ["onnx_asr", "onnxruntime"]
+    DEXTER_PUBLIC_PACKAGES = ("dexter_client", "dexter_adapter_windows")
 
 
 @pytest.mark.parametrize(
@@ -17,7 +29,7 @@ PRIVATE_PACKAGES = ["steel_agent", "steel_vla_client", "steel_vla_protocol", "ag
         ("dexter_client", "dexter/src/client"),
         ("vla_client", "dexter/src/interfaces"),
         ("vla_protocol", "dexter/src/interfaces"),
-        ("dexter_adapter_mac", "dexter/src/adapters/mac"),
+        ADAPTER_PACKAGE,
     ],
 )
 def test_dexter_packages_load_from_this_checkouts_submodule(module, source):
@@ -25,12 +37,12 @@ def test_dexter_packages_load_from_this_checkouts_submodule(module, source):
     assert Path(loaded.__file__).resolve().is_relative_to(CHECKOUT / source)
 
 
-def test_the_mac_adapter_and_client_entry_points_import():
-    from dexter_adapter_mac import MacAdapter  # noqa: PLC0415
-    from dexter_client import connect  # noqa: PLC0415
+def test_the_platform_adapter_and_client_entry_points_import():
+    adapter = importlib.import_module(ADAPTER_PACKAGE[0])
+    client = importlib.import_module("dexter_client")
 
-    assert callable(connect)
-    assert callable(MacAdapter)
+    assert callable(client.connect)
+    assert callable(getattr(adapter, ADAPTER_CLASS))
 
 
 @pytest.mark.parametrize(
@@ -38,8 +50,7 @@ def test_the_mac_adapter_and_client_entry_points_import():
     [
         "PySide6.QtQuick",
         "PySide6.QtMultimedia",
-        "parakeet_mlx",
-        "mlx.core",
+        *SHARED_SPEECH_MODULES,
         "webrtcvad",
         "numpy",
         "httpx",
@@ -56,10 +67,11 @@ def test_private_steelman_packages_are_not_installed(module):
 
 def test_the_base_app_loads_no_optional_speech_library():
     script = (
-        "import sys\n"
+        "import importlib, sys\n"
         "import open_skydive.app\n"
-        "import open_skydive.voice.backends.parakeet\n"
-        "print(sorted({'torch', 'gigaam', 'mlx_whisper'} & set(sys.modules)))\n"
+        "from open_skydive.voice.backends import BACKENDS\n"
+        "importlib.import_module(BACKENDS['parakeet'].module)\n"
+        "print(sorted({'torch', 'gigaam', 'mlx_whisper', 'faster_whisper'} & set(sys.modules)))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, check=True
@@ -67,12 +79,9 @@ def test_the_base_app_loads_no_optional_speech_library():
     assert result.stdout.strip() == "[]"
 
 
-DEXTER_PUBLIC_PACKAGES = ("dexter_client", "dexter_adapter_mac")
-
-
 def dexter_submodule_imports(path: Path) -> list[str]:
     found = []
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         names = [node.module] if isinstance(node, ast.ImportFrom) and node.module else []
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]

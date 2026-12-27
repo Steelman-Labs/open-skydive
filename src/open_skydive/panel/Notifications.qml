@@ -14,6 +14,13 @@ Window {
     readonly property int padding: 14
     property int motionMs: 220
     readonly property var stepOpacity: ({ "playing": 1, "queued": 0.78, "failed": 1, "done": 0.45, "stopped": 0.45 })
+    readonly property color glass: "#d1161130"
+    readonly property color glassBorder: "#449a86ff"
+    readonly property color violet: "#7c5cff"
+    readonly property color cyan: "#22d3ee"
+    readonly property color rose: "#fb7185"
+    readonly property color ink: "#f4f1ff"
+    readonly property color failedText: "#ff9b8f"
 
     function indexOfStep(stepId) {
         for (var i = 0; i < stepModel.count; i++)
@@ -63,11 +70,15 @@ Window {
         property alias struck: label.font.strikeout
         property alias textColor: label.color
         property alias labelName: label.objectName
+        property bool accentVisible: false
+        property color accentColor: root.violet
+        property bool active: false
+        property int cardRadius: 16
         width: Math.min(label.implicitWidth, root.noticeWidth - 2 * root.padding) + 2 * root.padding
         height: label.implicitHeight + 2 * 9
-        radius: Math.min(height / 2, 14)
-        color: "#f21e1e20"
-        border.color: "#26ffffff"
+        radius: cardRadius
+        color: root.glass
+        border.color: active ? "#9922d3ee" : root.glassBorder
         border.width: 1
 
         Rectangle {
@@ -77,7 +88,17 @@ Window {
             anchors.topMargin: 0
             anchors.bottomMargin: -2
             radius: bubble.radius + 1
-            color: "#1f000000"
+            color: "#4005030f"
+        }
+
+        Rectangle {
+            visible: bubble.accentVisible
+            x: 0
+            y: 8
+            width: 2
+            height: parent.height - 16
+            radius: 1
+            color: bubble.accentColor
         }
 
         Text {
@@ -85,7 +106,7 @@ Window {
             x: root.padding
             y: 9
             width: Math.min(implicitWidth, root.noticeWidth - 2 * root.padding)
-            color: "#ffffff"
+            color: root.ink
             font.pixelSize: 13
             wrapMode: Text.Wrap
         }
@@ -116,7 +137,7 @@ Window {
             width: root.noticeWidth
             height: Math.min(contentHeight, Math.max(Screen.desktopAvailableHeight - y - 3 * root.margin, 0))
             clip: contentHeight > height
-            spacing: root.gap
+            spacing: 6
             interactive: false
             onCountChanged: positionViewAtEnd()
             onContentHeightChanged: positionViewAtEnd()
@@ -137,10 +158,16 @@ Window {
                     id: bubble
                     anchors.right: parent.right
                     labelName: "stepText"
+                    cardRadius: 12
+                    accentVisible: true
+                    accentColor: row.stepState === "playing" ? root.cyan
+                               : row.stepState === "failed" ? root.rose
+                               : root.violet
+                    active: row.stepState === "playing"
                     text: row.stepLabel
                     weight: row.stepState === "playing" ? Font.Medium : Font.Normal
                     struck: row.stepState === "done"
-                    textColor: row.stepState === "failed" ? "#ff9b8f" : "#ffffff"
+                    textColor: row.stepState === "failed" ? root.failedText : root.ink
                     opacity: root.stepOpacity[row.stepState]
                     Behavior on opacity { NumberAnimation { duration: root.motionMs } }
                 }

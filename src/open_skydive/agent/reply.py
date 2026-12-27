@@ -1,5 +1,6 @@
 import json
 import re
+import sys
 from collections.abc import Iterator, Sequence
 from importlib import resources
 from typing import Annotated, Any, Literal, Self
@@ -263,8 +264,18 @@ def reply_schema() -> dict:
     return REPLY_ADAPTER.json_schema(by_alias=True)
 
 
+PLATFORM_WORDS = {
+    "darwin": {"platform": "Mac", "modifier": "cmd", "app_bar": "menu bar", "dock": "Dock"},
+    "win32": {"platform": "Windows", "modifier": "ctrl", "app_bar": "title bar", "dock": "taskbar"},
+}
+
+
 def load_prompt() -> str:
-    return resources.files("open_skydive.agent").joinpath("prompt.md").read_text("utf-8")
+    text = resources.files("open_skydive.agent").joinpath("prompt.md").read_text("utf-8")
+    words = PLATFORM_WORDS.get(sys.platform, PLATFORM_WORDS["darwin"])
+    for name, word in words.items():
+        text = text.replace("{" + name + "}", word)
+    return text
 
 
 def unwrap_code_fence(text: str) -> str:
